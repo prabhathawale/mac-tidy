@@ -57,6 +57,10 @@ Bash and the window app talk through files in `…/MacTidy/ui/`:
 
 The checklist reads ticks directly from the checkboxes when **Next** is pressed, and beeps if nothing is ticked. An earlier version relied on each box's toggle action and could silently return nothing (the "Next did nothing" bug).
 
+Every window has the standard close and minimize buttons (`makeWindow`). The close button and ⌘W press the window's `CLOSE_TAG` button: Cancel or Back in lists and alerts, Quit on the home screen. The progress window has no close button. The home screen's tool rows and every checklist sit in a scroll view, so the window is never taller than the screen's visible area (`maxWindowH`, above the Dock). `makeFlexible` makes those windows resizable in height only: views above the list stay pinned to the top, views below to the bottom, and the list stretches.
+
+If the window app can't start (`start_ui_server` waits up to 30 s, then rebuilds once and retries), the fallback osascript windows switch to a regular activation policy with Mac Tidy's icon, so they still appear in the Dock and Command-Tab.
+
 Windows run in a manual event loop (`nextEventMatchingMask…`) at normal window level, so clicking another app sends Mac Tidy behind it. If that loop fails, it falls back to `runModalForWindow`. If the window app can't start at all, `tidy.sh` falls back to a one-off `osascript` per window. Any error is shown with its **Details** rather than a bare "hit a problem".
 
 ---

@@ -5,6 +5,8 @@ ObjC.import('Cocoa');
 var RESULT = -1, BOXES = [], ITEMS = [], TOTAL = null, PRIMARY = null, CFG = {}, IS_LIST = false;
 // Windows are ordinary (not modal), so Mac Tidy goes behind other apps like any app.
 var DONE = false, SERVER_MODE = false, SHOWN_ONCE = false, MODAL = false;
+// Which button the red close button (and Command-W) counts as, per window. -1 = none.
+var CLOSE_TAG = -1;
 
 // Read tick state straight from the checkboxes (never from cached counts)
 function ticked() {
@@ -33,6 +35,10 @@ ObjC.registerSubclass({
       if (MODAL) $.NSApplication.sharedApplication.stopModal; } },
     'toggled:': { types: ['void', ['id']], implementation: function (s) { refresh(); } },
     'quitApp:': { types: ['void', ['id']], implementation: function (s) { onQuit(); } },
+    'closeWin:': { types: ['void', ['id']], implementation: function (s) {
+      if (CLOSE_TAG < 0) { $.NSBeep(); return; }
+      RESULT = CLOSE_TAG; DONE = true;
+      if (MODAL) $.NSApplication.sharedApplication.stopModal; } },
     'selectAll:': { types: ['void', ['id']], implementation: function (s) {
       BOXES.forEach(function (b) { if (b.enabled) b.state = 1; }); refresh(); } },
     'selectNone:': { types: ['void', ['id']], implementation: function (s) {
@@ -79,8 +85,22 @@ function measure(s, size, w, bold) {
   return Math.ceil(l.fittingSize.height) + 2;
 }
 
-function makeWindow(W, H) {
-  var mask = 1 | 32768;                        // titled | full-size content
+// Tallest window that fits above the Dock and below the menu bar on this screen.
+function maxWindowH() {
+  try {
+    var scr = $.NSScreen.mainScreen;
+    if (scr && !scr.isNil()) return Math.max(360, Math.floor(scr.visibleFrame.size.height) - 24);
+  } catch (e) {}
+  return 700;
+}
+
+// Standard macOS window: close, minimize and (for list windows) vertical resizing.
+// opts.flex = resizable; opts.noClose = no close button (progress windows).
+function makeWindow(W, H, opts) {
+  opts = opts || {};
+  var mask = 1 | 4 | 32768;                    // titled | miniaturizable | full-size content
+  if (!opts.noClose) mask |= 2;                // closable
+  if (opts.flex) mask |= 8;                    // resizable
   var win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, W, H), mask, 2, false);
   win.titlebarAppearsTransparent = true;
   win.titleVisibility = 1;
@@ -90,8 +110,37 @@ function makeWindow(W, H) {
   fx.material = 21; fx.blendingMode = 0; fx.state = 1;   // under-window, behind-window, active
   win.contentView = fx;
   addQuitKey(fx);
+  if (!opts.noClose) {
+    try {                                      // red button = this window's Cancel/Back/Quit
+      var cb = win.standardWindowButton(0);
+      if (cb && !cb.isNil()) { cb.target = TARGET; cb.action = 'closeWin:'; }
+    } catch (e) {}
+    var w = $.NSButton.buttonWithTitleTargetAction('', TARGET, 'closeWin:');
+    w.keyEquivalent = 'w'; w.keyEquivalentModifierMask = 1048576;   // Command-W
+    w.transparent = true; w.bordered = false; w.frame = $.NSMakeRect(1, 0, 1, 1);
+    fx.addSubview(w);
+  }
+  if (!opts.flex) { win.contentMinSize = $.NSMakeSize(W, H); win.contentMaxSize = $.NSMakeSize(W, H); }
   win.center;
   return win;
+}
+
+// Make a window resizable in height: everything above the flexible area stays pinned
+// to the top, everything below it to the bottom, and the flexible views stretch.
+function makeFlexible(win, W, H, flexViews, flexBottom, flexTop, minH, maxH) {
+  try { pinViews(win, flexViews, flexTop); }
+  catch (e) { win.contentMinSize = $.NSMakeSize(W, H); win.contentMaxSize = $.NSMakeSize(W, H); return; }   // not resizable, but still works
+  win.contentMinSize = $.NSMakeSize(W, Math.min(minH, H));
+  win.contentMaxSize = $.NSMakeSize(W, Math.max(maxH, H));
+}
+function pinViews(win, flexViews, flexTop) {
+  var subs = win.contentView.subviews, n = Number(subs.count);
+  for (var i = 0; i < n; i++) {
+    var sv = subs.objectAtIndex(i), isFlex = false;
+    for (var j = 0; j < flexViews.length; j++) if (flexViews[j] && sv.isEqual(flexViews[j])) isFlex = true;
+    if (isFlex) { sv.autoresizingMask = 16; continue; }          // height sizable
+    sv.autoresizingMask = (sv.frame.origin.y >= flexTop - 1) ? 8 : 32;   // pin top : pin bottom
+  }
 }
 
 // Header: icon + title + subtitle. Returns its height.
@@ -175,6 +224,9 @@ function message(app) {
   var bigH = CFG.big ? 42 : 0;
   var bodyH = measure(CFG.body, 13, W - 2 * pad);
   var H = top + headH + (bigH ? 18 + bigH : 0) + (bodyH ? 18 + bodyH : 0) + 26 + 34 + 22;
+  if (H > maxWindowH()) {                                     // very long text: shorten the body to fit
+    bodyH = Math.max(60, bodyH - (H - maxWindowH())); H = maxWindowH();
+  }
   var win = makeWindow(W, H), v = win.contentView, y = H - top;
   placeHeader(v, W, y); y -= headH;
   if (bigH) {
@@ -194,6 +246,7 @@ function message(app) {
   }
   var titles = CFG.buttons && CFG.buttons.length ? CFG.buttons : ['OK'];
   var cancelIdx = titles.length > 1 ? 0 : -1;
+  CLOSE_TAG = cancelIdx >= 0 ? cancelIdx : 0;                 // close = Cancel, or the only button
   placeButtons(v, W, 22, titles, titles.length - 1, cancelIdx);
   runModal(app, win);
   if (Number(RESULT) === -99) return 'QUIT';
@@ -206,8 +259,12 @@ function checklist(app) {
   var W = 580, pad = 24, top = 52, rowH = 56;
   var n = ITEMS.length, vis = Math.min(Math.max(n, 1), 7), listH = vis * rowH + 2;
   var headH = headerHeight(W);
-  var H = top + headH + 20 + listH + 12 + 24 + 22 + 34 + 22;
-  var win = makeWindow(W, H), v = win.contentView, y = H - top;
+  var fixedH = top + headH + 20 + 12 + 24 + 22 + 34 + 22;    // everything except the list
+  var maxH = maxWindowH(), fullListH = Math.max(n, 1) * rowH + 2;
+  if (fixedH + listH > maxH) listH = Math.max(2 * rowH + 2, maxH - fixedH);   // never behind the Dock
+  var H = fixedH + listH;
+  CLOSE_TAG = 0;                                              // close = Cancel / Back
+  var win = makeWindow(W, H, { flex: true }), v = win.contentView, y = H - top;
   placeHeader(v, W, y); y -= headH + 20;
 
   var listY = y - listH;
@@ -218,6 +275,7 @@ function checklist(app) {
   v.addSubview(card);
 
   var docW = W - 2 * pad - 2, docH = Math.max(n * rowH, listH - 2);
+  vis = Math.floor((listH - 2) / rowH);
   var scroll = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(pad + 1, listY + 1, docW, listH - 2));
   scroll.drawsBackground = false;
   scroll.hasVerticalScroller = n > vis;
@@ -275,6 +333,9 @@ function checklist(app) {
   var titles = [CFG.cancel || 'Cancel', CFG.primary || 'Continue'];
   var made = placeButtons(v, W, 22, titles, 1, 0);
   PRIMARY = made[1];
+  // Drag the window edge to show more or fewer rows (from 2 rows up to all of them).
+  makeFlexible(win, W, H, [card, scroll], listY, listY + listH,
+               fixedH + 2 * rowH + 2, Math.min(maxH, fixedH + Math.max(fullListH, listH)));
   refresh();
   runModal(app, win);
   if (Number(RESULT) === -99) return 'QUIT';
@@ -288,8 +349,12 @@ function homeMenu(app) {
   var W = 560, pad = 24, top = 52, rowH = 64, gap = 8;
   var n = ITEMS.length, headH = headerHeight(W);
   var bigH = CFG.big ? 40 : 0;
-  var H = top + headH + (bigH ? 14 + bigH : 0) + 18 + n * (rowH + gap) + 14 + 34 + 22;
-  var win = makeWindow(W, H), v = win.contentView, y = H - top;
+  var fixedH = top + headH + (bigH ? 14 + bigH : 0) + 18 + 14 + 34 + 22;
+  var rowsFull = Math.max(n * (rowH + gap) - gap, rowH), rowsH = rowsFull, maxH = maxWindowH();
+  if (fixedH + rowsH > maxH) rowsH = Math.max(2 * (rowH + gap), maxH - fixedH);   // never behind the Dock
+  var H = fixedH + rowsH;
+  CLOSE_TAG = 0;                                              // close = Quit
+  var win = makeWindow(W, H, { flex: true }), v = win.contentView, y = H - top;
   placeHeader(v, W, y); y -= headH;
   if (bigH) {
     y -= 14;
@@ -297,6 +362,12 @@ function homeMenu(app) {
     b.frame = $.NSMakeRect(pad, y - bigH, W - 2 * pad, bigH); v.addSubview(b); y -= bigH;
   }
   y -= 18;
+  // The tool rows live in a scroll area: if the screen is small, the list scrolls.
+  var areaY = y - rowsH, sx = pad - 6, docW = W - 2 * pad + 12, docH = rowsFull;
+  var area = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(sx, areaY, docW, rowsH));
+  area.drawsBackground = false; area.hasVerticalScroller = true; area.autohidesScrollers = true;
+  var rows = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, docW, docH));
+  var outer = v; v = rows; pad = 6; W = docW; y = docH;
   for (var i = 0; i < n; i++) {
     var it = ITEMS[i], ry = y - rowH;
     var card = $.NSBox.alloc.initWithFrame($.NSMakeRect(pad, ry, W - 2 * pad, rowH));
@@ -333,11 +404,17 @@ function homeMenu(app) {
     v.addSubview(hit);
     y = ry - gap;
   }
+  v = outer; pad = 24; W = 560;
+  area.documentView = rows;
+  v.addSubview(area);
+  area.contentView.scrollToPoint($.NSMakePoint(0, docH - rowsH));
+  area.reflectScrolledClipView(area.contentView);
   if (CFG.footer) {
     var f = txt(CFG.footer, 11.5, { secondary: true });
     f.frame = $.NSMakeRect(pad, 28, W - 2 * pad - 120, 16); v.addSubview(f);
   }
   placeButtons(v, W, 22, [CFG.cancel || 'Quit'], -1, 0);
+  makeFlexible(win, W, H, [area], areaY, areaY + rowsH, fixedH + 2 * (rowH + gap), Math.min(maxH, fixedH + rowsFull));
   runModal(app, win);
   if (Number(RESULT) === -99) return 'QUIT';
   return Number(RESULT) >= 100 ? ITEMS[Number(RESULT) - 100].key : 'CANCEL';
@@ -361,7 +438,8 @@ function progress(app) {
 // Spinner window (no buttons); shared by classic mode and the Mac Tidy app
 function buildProgressWindow() {
   var W = 440, H = 150;
-  var win = makeWindow(W, H), v = win.contentView;
+  CLOSE_TAG = -1;
+  var win = makeWindow(W, H, { noClose: true }), v = win.contentView;
   var sp = $.NSProgressIndicator.alloc.initWithFrame($.NSMakeRect(28, H - 52 - 32, 32, 32));
   sp.style = 1; sp.indeterminate = true; sp.startAnimation(null);
   v.addSubview(sp);
@@ -383,7 +461,12 @@ function run(argv) {
   }
   CFG = JSON.parse(raw);
   var app = $.NSApplication.sharedApplication;
-  app.setActivationPolicy(1);                  // accessory: no extra Dock icon
+  // Fallback windows (when the Mac Tidy window app can't start): still show a Dock icon,
+  // with Mac Tidy's own picture, so the window can be found and brought to the front.
+  app.setActivationPolicy(0);                  // regular app: Dock icon + Command-Tab
+  try {
+    if (CFG.icon) { var di = $.NSImage.alloc.initWithContentsOfFile(CFG.icon); if (di && !di.isNil()) app.applicationIconImage = di; }
+  } catch (e) {}
   try { app.finishLaunching; } catch (e) {}
   if (argv[0] === 'progress') return progress(app);
   if (argv[0] === 'checklist') return checklist(app);

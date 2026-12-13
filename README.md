@@ -95,7 +95,7 @@ Walks through every screen with sample numbers. Nothing is deleted. It's also th
 ### Check for Updates
 Mac Tidy checks once a day when you open it and asks before installing. You can also check by hand from the home screen.
 
-**Shortcuts:** ⌘Q quits straight away from any window, and the access cleanup still runs before it closes.
+**Windows:** every window has the standard close and minimize buttons. Close or ⌘W means Cancel or Back, and Quit on the home screen. Lists and the home screen fit above the Dock and can be resized by dragging the bottom edge. ⌘Q quits straight away from any window, and the access cleanup still runs before it closes.
 
 ---
 

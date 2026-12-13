@@ -7,6 +7,9 @@
   - **Keep all:** mark copies you keep on purpose and they won't be listed again, unless a new copy appears.
   - At least one copy of every file is always kept, and each copy is checked byte for byte just before it moves to the Trash.
   - Files only in iCloud are never downloaded to check them.
+- **Standard Mac window buttons:** every window has the red close button and the yellow minimize button. Close (or ⌘W) means Cancel or Back in a list, and Quit on the home screen; your privacy cleanup still runs. The progress window can be minimized but not closed.
+- **Windows fit your screen and can be resized:** the home screen and lists are never taller than the space between the menu bar and the Dock. Drag the bottom edge to show more or fewer rows, and the list scrolls if it doesn't fit.
+- **Dock icon:** Mac Tidy waits longer for its window app to start the first time, and rebuilds it once if it doesn't start. If it still can't start, the backup windows now show the Mac Tidy icon in the Dock and Command-Tab too, so the window is always easy to bring back.
 
 ## 1.2 — 2 December 2026
 

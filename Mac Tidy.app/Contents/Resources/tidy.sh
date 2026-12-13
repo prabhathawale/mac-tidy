@@ -90,19 +90,28 @@ build_ui_app(){
   printf '%s' "$want" > "$stamp"
   log "Built the Mac Tidy window app"
 }
+# Start the "Mac Tidy" window app (Dock icon, menu bar name, Command-Q). A freshly built
+# app can take a while to open the first time while macOS checks it, so wait up to 30 s,
+# and if it still hasn't started, rebuild it once and try again before falling back.
 start_ui_server(){
-  build_ui_app || { log "Window app build failed; using classic windows"; return 1; }
-  rm -rf "$UIDIR"; mkdir -p "$UIDIR" || return 1
-  echo $$ > "$UIDIR/bash.pid"; echo "$APP_BUNDLE" > "$UIDIR/main_app"
-  open -n "$UIAPP" >>"$LOG" 2>&1 || return 1
-  local i
-  for i in $(seq 1 100); do [ -s "$UIDIR/ready" ] && break; sleep 0.1; done
-  if [ ! -s "$UIDIR/ready" ]; then
-    log "Window app didn't start; using classic windows. $(log show --last 1m --style compact --predicate 'process == "applet"' 2>/dev/null | tail -2 | tr '\n' ' ')"
+  local attempt i
+  for attempt in 1 2; do
+    if [ "$attempt" = 2 ]; then rm -f "$UIAPP_DIR/built-for"; log "Window app: rebuilding and trying once more"; fi
+    build_ui_app || { log "Window app build failed (attempt $attempt)"; continue; }
+    rm -rf "$UIDIR"; mkdir -p "$UIDIR" || return 1
+    echo $$ > "$UIDIR/bash.pid"; echo "$APP_BUNDLE" > "$UIDIR/main_app"
+    open -n "$UIAPP" >>"$LOG" 2>&1 || { log "Window app: open failed (attempt $attempt)"; continue; }
+    for i in $(seq 1 300); do [ -s "$UIDIR/ready" ] && break; sleep 0.1; done
+    if [ -s "$UIDIR/ready" ]; then
+      UI_PID=$(cat "$UIDIR/ready"); UI_SERVER=1
+      [ "$attempt" = 2 ] && log "Window app started after a rebuild"
+      return 0
+    fi
+    log "Window app didn't start (attempt $attempt). $(log show --last 1m --style compact --predicate 'process == "applet"' 2>/dev/null | tail -3 | tr '\n' ' ')"
     pkill -f "MacTidyUI.app/Contents/MacOS/applet" >/dev/null 2>&1
-    return 1
-  fi
-  UI_PID=$(cat "$UIDIR/ready"); UI_SERVER=1
+  done
+  log "Using classic windows (they still show a Mac Tidy icon in the Dock)"
+  return 1
 }
 stop_ui_server(){
   [ "$UI_SERVER" = 1 ] || return 0
