@@ -58,6 +58,14 @@ The home screen lists every tool. Click a row to open it.
   from deleted apps", which is a best guess limited to caches and settings.
 - Large & Old Files: lists files over 500 MB, and files over 100 MB you
   haven't opened in a year. Nothing is ticked until you choose.
+- Duplicate Files: finds files over 1 MB with exactly the same content in
+  Desktop, Documents, Downloads, Movies, Music and Pictures. Each copy is
+  shown under the folder it's in, so you can see which copy is where.
+  Nothing is ticked. Tick the copies to move to the Trash, or tick
+  "Keep all" for copies you keep on purpose (one in Taxes, one in Shared,
+  say): that set won't be listed again unless a new copy appears. At least
+  one copy of every file is always kept, and each copy is checked again
+  just before it moves. Files only in iCloud aren't downloaded or checked.
 - Menu Bar Monitor: CPU and memory in your menu bar, with disk space, the
   busiest apps and a shortcut to Scan & Clean. Starts when you log in.
 - Weekly Auto-Clean: every Sunday at 10 AM it removes logs older than a week,
@@ -93,7 +101,8 @@ WHAT IT NEVER TOUCHES
 Keychains, Messages, iPhone backups, Photos and Music libraries, iCloud Drive,
 installed Homebrew packages, simulators, or anything inside /System.
 Documents, Desktop and Downloads: nothing there is removed unless you tick it
-yourself (Large & Old Files, old installers, node_modules folders), and those
+yourself (Large & Old Files, Duplicate Files, old installers, node_modules
+folders), and those
 go to the Trash. Big items like Messages attachments and iPhone backups are
 only reported, with where to remove them.
 

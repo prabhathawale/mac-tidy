@@ -74,6 +74,12 @@ Every tool follows the same steps:
 4. **Record** every path in this run's `~/Library/Logs/MacTidy/removed-<date>.txt` (via `record` / `record_stream`).
 5. **Report** the real space freed. `settle_free` waits for the free-space number to stop changing, because APFS updates it a few seconds late.
 
+### Duplicate Files
+- `dup_candidates` lists files of at least `DUP_MIN_KB` (1 MB) in the six user folders with one `find` and one `stat` pass. It drops cloud-only files (the `SF_DATALESS` flag; reading them would download them), files mostly not on disk, and hard links (same device and inode). It keeps only sizes seen at least twice and stops collecting after `DUP_MAX_FILES` (4,000).
+- `dup_groups` then checksums in two passes: the first 1 MB of each candidate (`md5`) to rule most files out cheaply, then the whole file only where size and first 1 MB both match another file. MD5 is used only to *find* likely copies; nothing is removed on a checksum alone.
+- `dup_flow` shows each set as a "Keep all N copies of …" row followed by one row per copy titled with its folder. At most 60 sets or 160 rows are shown, biggest waste first.
+- After **Move to Trash**: a ticked "Keep all" wins over ticked copies in the same set and is saved to `duplicates-keep.txt` as checksum + path lines. A set is hidden next time only if every current path is in that file. A set with every copy ticked is skipped. Every other ticked copy is compared with `cmp` against an unticked copy right before `to_trash`, and skipped if they no longer match.
+
 ### Uninstall Apps
 - `is_protected_app` hides apps in `/System`, `com.apple.*` bundle IDs, apps marked `LSUIElement` or `LSBackgroundOnly` (menu bar and background apps), and the `PROTECTED_NAMES` list (sync, backup, window-manager, password and security apps).
 - `leftovers_for` looks for:

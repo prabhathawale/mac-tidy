@@ -43,6 +43,14 @@ The home screen lists every tool. Click a row to open it.
 - Each row shows the size, the folder and when the file was last opened. Nothing is ticked.
 - Ticked files go to the Trash.
 
+### Duplicate Files
+- Finds files over **1 MB** with exactly the same content (same size, then same checksum) in Desktop, Documents, Downloads, Movies, Music and Pictures. Names don't matter: `report.pdf` and `report copy.pdf` match if their contents are identical.
+- **Every copy is listed under the folder it's in**, with when it last changed, so you can see which copy is which. Nothing is ticked.
+- **"Keep all"** on a set means you keep those copies on purpose (one in Taxes, one in Shared, say). That set is never listed again, unless a new copy turns up somewhere else.
+- **At least one copy is always kept.** If every copy in a set is ticked, that set is left alone. Each copy is compared byte for byte with the one being kept just before it moves to the Trash.
+- Left out: files only in iCloud (they'd have to be downloaded), hard links (one file with two names), app bundles, Photos/Music/iMovie libraries, Xcode projects, `node_modules` and hidden folders.
+- On APFS, a copy made with Finder's **Duplicate** can share disk space with the original, so the space freed can be less than shown.
+
 ### Uninstall Apps
 - Lists your apps with size and last-used date, biggest first.
 - **Never listed:** Apple's apps, anything in `/System`, and menu bar, background and sync apps (Magnet, Dropbox, 1Password, Bartender and others). These are never offered, so they can't be removed by mistake.
@@ -142,6 +150,7 @@ Logs: `~/Library/Logs/MacTidy.log` (activity and errors, rotated at 1 MB) and `~
 | Signed updates | ✅ The 1.1 release verifies against the 1.0 key, and the files on GitHub match the signed ones byte for byte. 1.2 also refuses a download whose real version doesn't match. |
 | Light and dark appearance; windows not floating above other apps | ✅ Owner-checked |
 | Show Status on iPhone | ⚠️ The announcer script is checked against Phone Tidy's format, and Phone Tidy's side works against it. Not yet tried end to end from inside Mac Tidy. Since 1.2 the version shown on the phone follows updates. |
+| Duplicate Files | ⚠️ Tested on sample folders: three copies with different names, a two-folder set, a hard link, same-size files with different content, files that match only in their first 1 MB, under-1 MB files, and copies inside an app bundle or hidden folder. It never removed the last copy, and "Keep all" sets came back when a new copy appeared. Not yet run on a real Mac. |
 | Intel Macs, macOS 12–14 | ⚠️ Expected to work (shell + JavaScript for Automation, no compiled code), but not tried yet. |
 | Notarization | ❌ Not yet. It needs a paid Apple Developer account; `scripts/make-shareable.sh` is ready for when there is one. |
 

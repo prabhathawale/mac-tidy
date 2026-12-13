@@ -45,6 +45,8 @@ APP_CPU=40              # ...or using more CPU % than this
 APP_MEM_MB=1500         # ...or more RAM (MB) than this
 NEVER_QUIT="Finder|Claude|Mac Tidy|System Settings|Activity Monitor"
 LARGE_MB=500            # Large & Old Files: anything this big
+DUP_MIN_KB=1024         # Duplicate Files: ignore files smaller than this (KB)
+DUP_MAX_FILES=4000      # Duplicate Files: stop collecting candidates after this many
 OLD_MB=100              # ...or this big and not opened in OLD_DAYS
 OLD_DAYS=365
 # ---------------------------------------------------------------------------
@@ -840,18 +842,175 @@ large_flow(){
     to_trash "$p" && { n=$((n+1)); total=$((total+kb)); }
   done <<< "$sel"
   TRASH_RECORD=""
-  local r
-  r=$(msg "Moved to the Trash" "$n file(s)" "They're in the Trash, so you can still drag them back. Empty just these files now to free the space? (The rest of your Trash isn't touched.)" "Keep in Trash|Empty These Now" "$(hr $total)")
-  if [ "$r" = "Empty These Now" ]; then
-    while IFS= read -r p; do
-      [ -n "$p" ] || continue
-      [ "${p%/*}" = "$HOME/.Trash" ] || { log "Refused to empty (not directly in Trash): $p"; continue; }
-      rm -rf -- "$p" && record deleted "$p"
-    done < "$rec"
-    log "Permanently deleted $n file(s) from Trash ($(hr $total))"
-    msg "Space freed" "" "Those files are gone for good." "Done" "$(hr $total) freed" >/dev/null
+  offer_empty "$rec" "$n" "$total" ""
+}
+
+# After moving files to the Trash: offer to empty just those (never the rest of the Trash).
+offer_empty(){   # $1 record file of Trash paths, $2 count, $3 KB, $4 extra note
+  local rec="$1" n="$2" total="$3" r p body
+  body="They're in the Trash, so you can still drag them back. Empty just these files now to free the space? (The rest of your Trash isn't touched.)"
+  [ -n "$4" ] && body="$body"$'\n\n'"$4"
+  if [ "$n" -gt 0 ]; then
+    r=$(msg "Moved to the Trash" "$n file(s)" "$body" "Keep in Trash|Empty These Now" "$(hr $total)")
+    if [ "$r" = "Empty These Now" ]; then
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        [ "${p%/*}" = "$HOME/.Trash" ] || { log "Refused to empty (not directly in Trash): $p"; continue; }
+        rm -rf -- "$p" && record deleted "$p"
+      done < "$rec"
+      log "Permanently deleted $n file(s) from Trash ($(hr $total))"
+      msg "Space freed" "" "Those files are gone for good." "Done" "$(hr $total) freed" >/dev/null
+    fi
+  elif [ -n "$4" ]; then
+    msg "Nothing moved" "" "$4" "OK" >/dev/null
   fi
   rm -f "$rec"
+}
+
+# ---- Duplicate Files ------------------------------------------------------------
+# Finds files with exactly the same content (same size, then same checksum) in your
+# Desktop, Documents, Downloads, Movies, Music and Pictures. Every copy is listed under
+# its folder, nothing is ticked, and a group can be marked "keep all" so copies you made
+# on purpose (say, one in Taxes and one in Shared) are never shown again.
+DUP_KEEP="$SUPPORT/duplicates-keep.txt"   # lines: <checksum><TAB><path> of copies kept on purpose
+DUP_ROOTS="Desktop Documents Downloads Movies Music Pictures"
+
+file_info(){   # size|device:inode|flags|blocks|path for each file on stdin (NUL-separated)
+  xargs -0 stat -f '%z|%d:%i|%f|%b|%N' 2>/dev/null
+}
+hash_head(){ head -c 1048576 "$1" 2>/dev/null | md5 -q 2>/dev/null; }
+hash_full(){ md5 -q "$1" 2>/dev/null; }
+
+dup_candidates(){   # size|path, only sizes seen 2+ times, one path per physical file
+  local roots=() d
+  for d in $DUP_ROOTS; do [ -d "$HOME/$d" ] && roots+=("$HOME/$d"); done
+  [ ${#roots[@]} -gt 0 ] || return 0
+  find "${roots[@]}" \( -name '.*' -o -name '*.app' -o -name '*.photoslibrary' -o -name '*.musiclibrary' \
+         -o -name '*.tvlibrary' -o -name '*.imovielibrary' -o -name '*.fcpbundle' -o -name '*.logicx' \
+         -o -name '*.band' -o -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name node_modules \
+         -o -name '*.pkg' -o -name '*.bundle' -o -name '*.framework' \) -prune \
+       -o -type f -size +$((DUP_MIN_KB*2-1)) -print0 2>/dev/null | file_info |
+  awk -F'|' -v max="$DUP_MAX_FILES" '
+    NF != 5 { next }                                   # a "|" in the path: skip it
+    int($3 / 1073741824) % 2 == 1 { next }             # cloud-only (dataless): never download
+    $4 * 512 < $1 / 2 { next }                         # mostly not on disk: placeholder or sparse
+    seen[$2]++ { next }                                # hard links are one file, not duplicates
+    { n++; if (n > max) exit; size[n] = $1; path[n] = $5; count[$1]++ }
+    END { for (i = 1; i <= n && i <= max; i++) if (count[size[i]] > 1) print size[i] "|" path[i] }'
+}
+
+# Prints groups as lines: checksum|bytes|path, grouped and sorted by space they waste.
+dup_groups(){
+  local cand tmp s p h
+  cand=$(dup_candidates); [ -n "$cand" ] || return 0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/mactidy-dup.XXXXXX") || return 0
+  # Pass 1: checksum of the first 1 MB, only to rule files out quickly.
+  while IFS='|' read -r s p; do
+    [ -n "$p" ] || continue
+    h=$(hash_head "$p"); [ -n "$h" ] && printf '%s:%s|%s\n' "$s" "$h" "$p"
+  done <<< "$cand" > "$tmp"
+  # Pass 2: full checksum for files whose size and first 1 MB match another file.
+  awk -F'|' '{ c[$1]++; l[NR] = $0; k[NR] = $1 } END { for (i = 1; i <= NR; i++) if (c[k[i]] > 1) print l[i] }' "$tmp" |
+  while IFS='|' read -r s p; do
+    h=$(hash_full "$p"); [ -n "$h" ] && printf '%s|%s|%s\n' "$h" "${s%%:*}" "$p"
+  done |
+  awk -F'|' '{ c[$1]++; l[NR] = $0; k[NR] = $1; b[$1] = $2 }
+    END { for (i = 1; i <= NR; i++) if (c[k[i]] > 1) print b[k[i]] * (c[k[i]] - 1) "|" l[i] }' |
+  sort -t'|' -k1,1rn -k2,2 -k4,4 | cut -d'|' -f2-
+  rm -f "$tmp"
+}
+
+dup_kept(){   # true if every copy in this group was marked "keep all" before
+  local h="$1" paths="$2" p
+  [ -f "$DUP_KEEP" ] || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    grep -Fxq "$h$(printf '\t')$p" "$DUP_KEEP" || return 1
+  done <<< "$paths"
+  return 0
+}
+
+dup_flow(){
+  progress_start "Looking for duplicate files…" "Comparing files over $((DUP_MIN_KB/1024)) MB in Desktop, Documents, Downloads, Movies, Music and Pictures. Files only in iCloud aren't downloaded or checked."
+  local groups
+  groups=$(dup_groups)
+  # Build the list: one header row per group (tick it to keep every copy), then one row per copy.
+  local lines="" h prev="" paths="" bytes pb="" p ng=0 hidden=0 rows=0
+  local -a G_HASH G_PATHS G_BYTES
+  while IFS='|' read -r h bytes p; do
+    [ -n "$h" ] || continue
+    if [ "$h" != "$prev" ] && [ -n "$prev" ]; then
+      G_HASH+=("$prev"); G_PATHS+=("$paths"); G_BYTES+=("$pb"); paths=""
+    fi
+    prev="$h"; pb="$bytes"; paths="$paths$p"$'\n'
+  done <<< "$groups"
+  [ -n "$prev" ] && { G_HASH+=("$prev"); G_PATHS+=("$paths"); G_BYTES+=("$pb"); }
+
+  local i n kb name names folder e
+  for i in "${!G_HASH[@]}"; do
+    h="${G_HASH[$i]}"; paths="${G_PATHS[$i]}"
+    if dup_kept "$h" "$paths"; then hidden=$((hidden+1)); continue; fi
+    n=$(printf '%s' "$paths" | grep -c .)
+    { [ "$ng" -ge 60 ] || [ $((rows + n + 1)) -gt 160 ]; } && break   # keep the window manageable
+    rows=$((rows + n + 1))
+    kb=$(( (G_BYTES[$i] + 1023) / 1024 ))
+    name=$(basename "$(printf '%s' "$paths" | head -1)" | tr '|' ' ')
+    names=$(printf '%s' "$paths" | while IFS= read -r p; do basename "$p"; done | sort -u | grep -c .)
+    lines="${lines}keep:$h|Keep all $n copies of “$name”|Tick if you meant to have these copies. They won't be listed again.|$(hr $(( kb * (n-1) ))) extra|0|false|false"$'\n'
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      folder=$(pretty "${p%/*}")
+      e=$(stat -f %m "$p" 2>/dev/null)
+      if [ "$names" -gt 1 ]; then
+        lines="${lines}$p|    in $folder|Named “$(basename "$p" | tr '|' ' ')” · changed $(month_of "${e:-0}")|$(hr $kb)|$kb|false|false"$'\n'
+      else
+        lines="${lines}$p|    in $folder|Changed $(month_of "${e:-0}")|$(hr $kb)|$kb|false|false"$'\n'
+      fi
+    done <<< "$paths"
+    ng=$((ng+1))
+  done
+  progress_stop
+
+  if [ "$ng" -eq 0 ]; then
+    local extra=""; [ "$hidden" -gt 0 ] && extra=" ($hidden set(s) you chose to keep aren't shown.)"
+    msg "Duplicate files" "No duplicates found" "No two files over $((DUP_MIN_KB/1024)) MB have the same content in Desktop, Documents, Downloads, Movies, Music or Pictures.$extra" "Done" >/dev/null
+    return 0
+  fi
+  local sel
+  sel=$(check "Duplicate files" "$ng set(s) of files with exactly the same content, each copy shown under its folder. Nothing is ticked. Tick the copies to move to the Trash, or tick “Keep all” for copies you made on purpose. At least one copy of every file is always kept. Copies made with Finder's Duplicate may share disk space, so the space freed can be less than shown." "Move to Trash" "Back" true "$lines")
+  { [ "$sel" = "CANCEL" ] || [ -z "$sel" ]; } && return 0
+
+  local rec="$SUPPORT/trash_record" moved=0 total=0 keptsets=0 allticked=0 changed=0 keeper ticked
+  : > "$rec"; TRASH_RECORD="$rec"
+  for i in "${!G_HASH[@]}"; do
+    h="${G_HASH[$i]}"; paths="${G_PATHS[$i]}"
+    # "Keep all" wins over any ticked copies in the same set.
+    if printf '%s\n' "$sel" | grep -Fxq "keep:$h"; then
+      mkdir -p "$SUPPORT"
+      while IFS= read -r p; do [ -n "$p" ] && printf '%s\t%s\n' "$h" "$p" >> "$DUP_KEEP"; done <<< "$paths"
+      log "Duplicates: keeping all copies of $(basename "$(printf '%s' "$paths" | head -1)")"
+      keptsets=$((keptsets+1)); continue
+    fi
+    ticked=""; keeper=""
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      if printf '%s\n' "$sel" | grep -Fxq -- "$p"; then ticked="$ticked$p"$'\n'; else [ -z "$keeper" ] && keeper="$p"; fi
+    done <<< "$paths"
+    [ -n "$ticked" ] || continue
+    if [ -z "$keeper" ] || [ ! -f "$keeper" ]; then allticked=$((allticked+1)); continue; fi   # never remove the last copy
+    while IFS= read -r p; do
+      [ -f "$p" ] || continue
+      if ! cmp -s -- "$p" "$keeper"; then changed=$((changed+1)); log "Duplicates: skipped (no longer identical): $p"; continue; fi
+      kb=$(( $(stat -f %b "$p" 2>/dev/null || echo 0) / 2 ))
+      to_trash "$p" && { moved=$((moved+1)); total=$((total+kb)); }
+    done <<< "$ticked"
+  done
+  TRASH_RECORD=""
+  local note=""
+  [ "$allticked" -gt 0 ] && note="${note}Every copy was ticked in $allticked set(s), so those were left alone: at least one copy is always kept. "
+  [ "$changed" -gt 0 ] && note="${note}$changed file(s) changed since the scan and were left alone. "
+  [ "$keptsets" -gt 0 ] && note="${note}$keptsets set(s) marked “Keep all” won't be listed again."
+  offer_empty "$rec" "$moved" "$total" "$note"
 }
 
 # ---- Menu bar monitor (runs at login via launchd) ------------------------------
@@ -1213,6 +1372,7 @@ home_menu(){
   { [ -f "$MB_PLIST" ] || mb_running; } && mon="On"
   foot="Version ${CUR_VERSION:-?}"; [ -f "$SUPPORT/last_run" ] && foot="Last clean: $(cat "$SUPPORT/last_run")   ·   $foot"
   items="$(mitem large "Large & Old Files" "Big files and files you haven't opened in a year" doc.text.magnifyingglass "Most space" true true)"
+  items="$items,$(mitem dupes "Duplicate Files" "Exact copies of the same file, shown with the folder each one is in" doc.on.doc)"
   items="$items,$(mitem uninstall "Uninstall Apps" "Remove apps completely, including their leftovers" trash)"
   items="$items,$(mitem clean "Scan & Clean" "Developer files, old projects and installers, logs, caches" sparkles)"
   items="$items,$(mitem monitor "Menu Bar Monitor" "Live CPU and memory use in your menu bar" gauge.with.dots.needle.50percent "$mon" "$([ "$mon" = On ] && echo true || echo false)")"
@@ -1249,6 +1409,7 @@ run_interactive(){
       clean) mark_access; clean_flow ;;
       uninstall) mark_access; uninstall_flow ;;
       large) mark_access; large_flow ;;
+      dupes) mark_access; dup_flow ;;
       monitor) monitor_menu ;;
       announce) announce_menu ;;
       schedule) schedule_menu ;;

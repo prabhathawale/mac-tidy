@@ -1,5 +1,13 @@
 # What's new
 
+## 1.3 — December 2026
+
+- **New: Duplicate Files.** Finds files over 1 MB with exactly the same content in Desktop, Documents, Downloads, Movies, Music and Pictures, even if they have different names.
+  - Each copy is listed under the folder it's in, so you choose which copy goes. Nothing is ticked.
+  - **Keep all:** mark copies you keep on purpose and they won't be listed again, unless a new copy appears.
+  - At least one copy of every file is always kept, and each copy is checked byte for byte just before it moves to the Trash.
+  - Files only in iCloud are never downloaded to check them.
+
 ## 1.2 — 2 December 2026
 
 - **Old `node_modules` folders now go to the Trash** instead of being deleted, as the user guide always said. They're offered only if **no** file in the project changed in 90 days; before, only `package.json` and the folder's own date were checked, so a project still in use could be listed.
