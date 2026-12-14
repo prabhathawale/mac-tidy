@@ -28,7 +28,7 @@ Everything runs on your Mac. There are no accounts, no servers, no analytics, an
 | Your files go to the Trash | Anything you might want back (installers, large files, old `node_modules`, uninstalled apps) is moved to the Trash with Finder-style names like `file (2).dmg`. Nothing is overwritten. |
 | A record of everything removed | Every run writes a full list to `~/Library/Logs/MacTidy/removed-*.txt` (the last 20 are kept). |
 | No fake "junk" or "memory boost" features | No system-cache cleaning, no `purge`, no "free RAM" button. Those are risky or make a Mac slower. Heavy apps are only listed, never quit for you. |
-| Access only while you're using it | No Full Disk Access. macOS asks before Mac Tidy looks in Downloads, Desktop or Documents. When you quit, Mac Tidy resets that access ([privacy mode](#privacy-mode)). |
+| Access only while you're using it | No Full Disk Access. When you open a tool, it first says which folders it reads and what else macOS may ask for (like permission to quit an app), then macOS asks for each folder right away. When you quit, Mac Tidy resets that access ([privacy mode](#privacy-mode)). |
 | Admin password only when unavoidable | Asked for only when an uninstalled app left files in system folders, and then only to move those to the Trash. There is no permanent-delete fallback. |
 | Signed updates only | An update installs only if it is signed with the publisher's key and the app inside really is the newer version it claims to be. Unsigned, tampered, re-keyed or replayed older releases are refused. |
 

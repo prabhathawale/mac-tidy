@@ -946,41 +946,56 @@ dup_kept(){   # true if every copy in this group was marked "keep all" before
 
 dup_min_label(){ if [ "$DUP_MIN_KB" -ge 1024 ]; then echo "$((DUP_MIN_KB/1024)) MB"; else echo "$DUP_MIN_KB KB"; fi; }
 
-# Before reading your folders: say which ones and why, let macOS ask for each one, and
-# name any that stay blocked (with a button to the right Settings page). Asked once per
-# session; privacy mode removes the access again when you quit.
+# Every tool asks for what it needs when you open it, not only Scan & Clean:
+#   ask_access "<tool>" "<folders it reads>" "<other permissions it may need, in words>"
+# It says what will be asked and why, lets macOS show its prompt for each folder right
+# away, and names any folder that stays blocked (with a button to the right Settings
+# page). Each folder is asked once per session, and each tool explains itself once per
+# session. Privacy mode removes the access again when you quit.
 # Sets FOLDERS_READABLE (" Desktop Documents …") and FOLDERS_BLOCKED ("Documents, …").
-FOLDER_ACCESS_ASKED=0
-ask_folder_access(){
-  local tool="$1" d r
-  if [ "$FOLDER_ACCESS_ASKED" = 0 ] && [ "$DEMO" != 1 ]; then
-    r=$(msg "Allow access to your folders" "$tool looks in Desktop, Documents, Downloads, Movies, Music and Pictures" "macOS will ask you once for each protected folder. Click Allow for each one you want included.
-
-Mac Tidy only reads these folders to compare files. Nothing is moved unless you tick it, and when you quit, Mac Tidy removes this access again." "Not Now|Continue")
+ASKED_FOLDERS=" "; EXPLAINED_TOOLS="|"
+CLEAN_ASKS="It also looks for old node_modules folders in your projects. If you choose to quit busy apps at the end, macOS asks to let Mac Tidy control each of those apps."
+UNINSTALL_ASKS="To quit an app before removing it, macOS asks to let Mac Tidy control that app. To find leftovers in other apps' storage, macOS may ask to let Mac Tidy access data from other apps. Your Mac password is asked for only if the app left files in system folders, and only to move them to the Trash."
+ask_access(){
+  local tool="$1" folders="$2" other="$3" d r pending="" body
+  FOLDERS_READABLE=""; FOLDERS_BLOCKED=""
+  [ "$DEMO" = 1 ] && return 0
+  for d in $folders; do
+    [ -d "$HOME/$d" ] || continue
+    case "$ASKED_FOLDERS" in *" $d "*) ;; *) pending="$pending $d" ;; esac
+  done
+  case "$EXPLAINED_TOOLS" in *"|$tool|"*) [ -z "$pending" ] && other="" ;; esac
+  if [ -n "$pending" ] || [ -n "$other" ]; then
+    body=""
+    [ -n "$pending" ] && body="It reads$(echo "$pending" | sed 's/ /, /g; s/^,//'). macOS asks you once for each protected folder: click Allow for each one you want included. Mac Tidy only reads them; nothing is moved unless you tick it."
+    if [ -n "$other" ]; then [ -n "$body" ] && body="$body"$'\n\n'; body="$body$other"; fi
+    body="$body"$'\n\n'"When you quit, Mac Tidy removes this access again."
+    r=$(msg "$tool needs your permission" "Here's what macOS may ask you" "$body" "Not Now|Continue")
     [ "$r" = "Continue" ] || return 1
   fi
-  FOLDER_ACCESS_ASKED=1
+  EXPLAINED_TOOLS="$EXPLAINED_TOOLS$tool|"
   mark_access
-  FOLDERS_READABLE=""; FOLDERS_BLOCKED=""
-  for d in $DUP_ROOTS; do
+  for d in $folders; do
     [ -d "$HOME/$d" ] || continue
+    ASKED_FOLDERS="$ASKED_FOLDERS$d "
     # Reading the folder is what makes macOS show its prompt (it waits for your answer).
     if ls "$HOME/$d" >/dev/null 2>&1; then FOLDERS_READABLE="$FOLDERS_READABLE $d"; else FOLDERS_BLOCKED="$FOLDERS_BLOCKED, $d"; fi
   done
   FOLDERS_BLOCKED="${FOLDERS_BLOCKED#, }"
   [ -n "$FOLDERS_BLOCKED" ] || return 0
-  log "Folder access blocked: $FOLDERS_BLOCKED"
-  r=$(msg "Some folders are off" "No access to: $FOLDERS_BLOCKED" "macOS didn't let Mac Tidy read these folders, probably because Don't Allow was clicked. To include them: System Settings › Privacy & Security › Files & Folders › Mac Tidy, turn the folders on, then run $tool again." "Back|Open Settings|Continue Without Them")
+  log "$tool: folder access blocked: $FOLDERS_BLOCKED"
+  r=$(msg "Some folders are off" "No access to: $FOLDERS_BLOCKED" "macOS didn't let Mac Tidy read these folders, probably because Don't Allow was clicked. To include them: System Settings › Privacy & Security › Files & Folders › Mac Tidy, turn the folders on, then open $tool again." "Back|Open Settings|Continue Without Them")
   case "$r" in
     "Open Settings") open "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" >/dev/null 2>&1; return 1 ;;
-    "Continue Without Them") [ -n "$FOLDERS_READABLE" ] || return 1; return 0 ;;
+    "Continue Without Them") return 0 ;;
     *) return 1 ;;
   esac
 }
 
 dup_flow(){
   local groups blocked=""
-  ask_folder_access "Duplicate Files" || return 0
+  ask_access "Duplicate Files" "$DUP_ROOTS" "" || return 0
+  [ -n "$FOLDERS_READABLE" ] || return 0
   blocked="$FOLDERS_BLOCKED"; DUP_READABLE="$FOLDERS_READABLE"
   export DUP_READABLE
   progress_start "Looking for duplicate files…" "Comparing files over $(dup_min_label) in $(echo $DUP_READABLE | sed "s/ /, /g"), including every subfolder. Files only in iCloud aren't downloaded or checked."
@@ -1456,15 +1471,15 @@ run_interactive(){
   if [ -f "$AN_PLIST" ] && grep -q MACTIDY_VERSION "$AN_PLIST" 2>/dev/null; then announce_on; log "Status for iPhone: launch agent no longer pins the version"; fi
   maybe_update
   if [ "$DEMO" = 1 ]; then clean_flow; DEMO=0; BADGE=""; fi
-  if [ "$START_TOOL" = "clean" ]; then mark_access; clean_flow; fi
+  if [ "$START_TOOL" = "clean" ]; then ask_access "Scan & Clean" "Downloads Desktop Documents" "$CLEAN_ASKS" && clean_flow; fi
   local k r
   while :; do
     k=$(home_menu)
     case "$k" in
-      clean) mark_access; clean_flow ;;
-      uninstall) mark_access; uninstall_flow ;;
-      large) mark_access; large_flow ;;
-      dupes) mark_access; dup_flow ;;
+      clean) ask_access "Scan & Clean" "Downloads Desktop Documents" "$CLEAN_ASKS" && clean_flow ;;
+      uninstall) ask_access "Uninstall Apps" "" "$UNINSTALL_ASKS" && uninstall_flow ;;
+      large) ask_access "Large & Old Files" "Desktop Documents Downloads Movies Music Pictures" "" && large_flow ;;
+      dupes) dup_flow ;;
       monitor) monitor_menu ;;
       announce) announce_menu ;;
       schedule) schedule_menu ;;
