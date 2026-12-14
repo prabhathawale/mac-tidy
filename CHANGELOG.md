@@ -10,7 +10,7 @@
 - **Standard Mac window buttons:** every window has the red close button and the yellow minimize button. Close (or ⌘W) means Cancel or Back in a list, and Quit on the home screen; your privacy cleanup still runs. The progress window can be minimized but not closed.
 - **Windows fit your screen and can be resized:** the home screen and lists are never taller than the space between the menu bar and the Dock. Drag the bottom edge to show more or fewer rows, and the list scrolls if it doesn't fit.
 - **Fixed: no Dock icon, and "Mac Tidy" missing from the menu bar.** Mac Tidy built its window app in a folder called `UI` and passed messages through a folder called `ui`. Mac disks ignore letter case, so these were the same folder, and setting up the messages deleted the window app every time. It now lives in its own folder, so the Mac Tidy icon shows in the Dock whenever the app is open. As a backup, if the window app still can't start, the fallback windows show the Mac Tidy icon too.
-- Duplicate Files names any folder macOS didn't let it look in, and how to allow it, instead of quietly skipping it.
+- **Folder access, asked up front:** opening Duplicate Files straight from the home screen first explains which folders it reads and lets macOS ask for each one. If a folder stays off (say, Don't Allow was clicked before), Mac Tidy names it and offers **Open Settings** or **Continue Without Them**, instead of quietly skipping it. As always, the access is removed again when you quit.
 
 ## 1.2 — 2 December 2026
 

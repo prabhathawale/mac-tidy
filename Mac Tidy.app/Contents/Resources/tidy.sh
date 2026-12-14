@@ -946,18 +946,44 @@ dup_kept(){   # true if every copy in this group was marked "keep all" before
 
 dup_min_label(){ if [ "$DUP_MIN_KB" -ge 1024 ]; then echo "$((DUP_MIN_KB/1024)) MB"; else echo "$DUP_MIN_KB KB"; fi; }
 
-dup_flow(){
-  progress_start "Looking for duplicate files…" "Comparing files over $(dup_min_label) in Desktop, Documents, Downloads, Movies, Music and Pictures. Files only in iCloud aren't downloaded or checked."
-  # Ask for each folder up front (macOS shows its "allow access" prompt here). A folder
-  # macOS won't let Mac Tidy read is named in the results instead of silently skipped.
-  local d groups blocked=""
-  DUP_READABLE=""
+# Before reading your folders: say which ones and why, let macOS ask for each one, and
+# name any that stay blocked (with a button to the right Settings page). Asked once per
+# session; privacy mode removes the access again when you quit.
+# Sets FOLDERS_READABLE (" Desktop Documents …") and FOLDERS_BLOCKED ("Documents, …").
+FOLDER_ACCESS_ASKED=0
+ask_folder_access(){
+  local tool="$1" d r
+  if [ "$FOLDER_ACCESS_ASKED" = 0 ] && [ "$DEMO" != 1 ]; then
+    r=$(msg "Allow access to your folders" "$tool looks in Desktop, Documents, Downloads, Movies, Music and Pictures" "macOS will ask you once for each protected folder. Click Allow for each one you want included.
+
+Mac Tidy only reads these folders to compare files. Nothing is moved unless you tick it, and when you quit, Mac Tidy removes this access again." "Not Now|Continue")
+    [ "$r" = "Continue" ] || return 1
+  fi
+  FOLDER_ACCESS_ASKED=1
+  mark_access
+  FOLDERS_READABLE=""; FOLDERS_BLOCKED=""
   for d in $DUP_ROOTS; do
     [ -d "$HOME/$d" ] || continue
-    if ls "$HOME/$d" >/dev/null 2>&1; then DUP_READABLE="$DUP_READABLE $d"; else blocked="$blocked, $d"; fi
+    # Reading the folder is what makes macOS show its prompt (it waits for your answer).
+    if ls "$HOME/$d" >/dev/null 2>&1; then FOLDERS_READABLE="$FOLDERS_READABLE $d"; else FOLDERS_BLOCKED="$FOLDERS_BLOCKED, $d"; fi
   done
-  blocked="${blocked#, }"
+  FOLDERS_BLOCKED="${FOLDERS_BLOCKED#, }"
+  [ -n "$FOLDERS_BLOCKED" ] || return 0
+  log "Folder access blocked: $FOLDERS_BLOCKED"
+  r=$(msg "Some folders are off" "No access to: $FOLDERS_BLOCKED" "macOS didn't let Mac Tidy read these folders, probably because Don't Allow was clicked. To include them: System Settings › Privacy & Security › Files & Folders › Mac Tidy, turn the folders on, then run $tool again." "Back|Open Settings|Continue Without Them")
+  case "$r" in
+    "Open Settings") open "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders" >/dev/null 2>&1; return 1 ;;
+    "Continue Without Them") [ -n "$FOLDERS_READABLE" ] || return 1; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+dup_flow(){
+  local groups blocked=""
+  ask_folder_access "Duplicate Files" || return 0
+  blocked="$FOLDERS_BLOCKED"; DUP_READABLE="$FOLDERS_READABLE"
   export DUP_READABLE
+  progress_start "Looking for duplicate files…" "Comparing files over $(dup_min_label) in $(echo $DUP_READABLE | sed "s/ /, /g"), including every subfolder. Files only in iCloud aren't downloaded or checked."
   groups=$(dup_groups)
   log "Duplicates: scanned${DUP_READABLE:- nothing}; ${blocked:+not allowed: $blocked; }$(printf '%s' "$groups" | cut -d'|' -f1 | sort -u | grep -c .) set(s) found"
   # Build the list: one header row per group (tick it to keep every copy), then one row per copy.
