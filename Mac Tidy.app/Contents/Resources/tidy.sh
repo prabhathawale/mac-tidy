@@ -71,7 +71,10 @@ js(){ local s="$1"; s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\n'/\\n}"; s
 # menu bar shows "Mac Tidy", the Dock shows its icon and Command-Q works.
 # If it can't be built or started, Mac Tidy falls back to classic windows.
 UI_SERVER=0; UI_PID=""
-UIAPP_DIR="$SUPPORT/UI"; UIAPP="$UIAPP_DIR/MacTidyUI.app"; UIDIR="$SUPPORT/ui"
+# The window app and its message folder MUST have names that differ in more than letter
+# case: Mac disks ignore case, so "UI" and "ui" were the same folder, and clearing the
+# message folder deleted the freshly built window app (no Dock icon, classic windows).
+UIAPP_DIR="$SUPPORT/WindowApp"; UIAPP="$UIAPP_DIR/MacTidyUI.app"; UIDIR="$SUPPORT/ui"
 build_ui_app(){
   local stamp="$UIAPP_DIR/built-for" pl want
   want="$(cksum "$SELF_DIR/ui.js" "$SELF_DIR/server.js" 2>/dev/null | awk '{print $1}' | tr '\n' '-')"
@@ -892,7 +895,7 @@ hash_full(){ md5 -q "$1" 2>/dev/null; }
 
 dup_candidates(){   # size|path, only sizes seen 2+ times, one path per physical file
   local roots=() d
-  for d in $DUP_ROOTS; do [ -d "$HOME/$d" ] && roots+=("$HOME/$d"); done
+  for d in ${DUP_READABLE:-$DUP_ROOTS}; do [ -d "$HOME/$d" ] && roots+=("$HOME/$d"); done
   [ ${#roots[@]} -gt 0 ] || return 0
   find "${roots[@]}" \( -name '.*' -o -name '*.app' -o -name '*.photoslibrary' -o -name '*.musiclibrary' \
          -o -name '*.tvlibrary' -o -name '*.imovielibrary' -o -name '*.fcpbundle' -o -name '*.logicx' \
@@ -911,7 +914,9 @@ dup_candidates(){   # size|path, only sizes seen 2+ times, one path per physical
 # Prints groups as lines: checksum|bytes|path, grouped and sorted by space they waste.
 dup_groups(){
   local cand tmp s p h
-  cand=$(dup_candidates); [ -n "$cand" ] || return 0
+  cand=$(dup_candidates)
+  log "Duplicates: $(printf '%s' "$cand" | grep -c .) file(s) share a size with another file"
+  [ -n "$cand" ] || return 0
   tmp=$(mktemp "${TMPDIR:-/tmp}/mactidy-dup.XXXXXX") || return 0
   # Pass 1: checksum of the first 1 MB, only to rule files out quickly.
   while IFS='|' read -r s p; do
@@ -943,8 +948,18 @@ dup_min_label(){ if [ "$DUP_MIN_KB" -ge 1024 ]; then echo "$((DUP_MIN_KB/1024)) 
 
 dup_flow(){
   progress_start "Looking for duplicate files…" "Comparing files over $(dup_min_label) in Desktop, Documents, Downloads, Movies, Music and Pictures. Files only in iCloud aren't downloaded or checked."
-  local groups
+  # Ask for each folder up front (macOS shows its "allow access" prompt here). A folder
+  # macOS won't let Mac Tidy read is named in the results instead of silently skipped.
+  local d groups blocked=""
+  DUP_READABLE=""
+  for d in $DUP_ROOTS; do
+    [ -d "$HOME/$d" ] || continue
+    if ls "$HOME/$d" >/dev/null 2>&1; then DUP_READABLE="$DUP_READABLE $d"; else blocked="$blocked, $d"; fi
+  done
+  blocked="${blocked#, }"
+  export DUP_READABLE
   groups=$(dup_groups)
+  log "Duplicates: scanned${DUP_READABLE:- nothing}; ${blocked:+not allowed: $blocked; }$(printf '%s' "$groups" | cut -d'|' -f1 | sort -u | grep -c .) set(s) found"
   # Build the list: one header row per group (tick it to keep every copy), then one row per copy.
   local lines="" h prev="" paths="" bytes pb="" p ng=0 hidden=0 rows=0
   local -a G_HASH G_PATHS G_BYTES
@@ -982,13 +997,16 @@ dup_flow(){
   done
   progress_stop
 
+  local blockednote=""
+  [ -n "$blocked" ] && blockednote=$'\n\n'"macOS didn't let Mac Tidy look in: $blocked. To include it, open System Settings › Privacy & Security › Files & Folders, turn on that folder for Mac Tidy, and scan again."
   if [ "$ng" -eq 0 ]; then
     local extra=""; [ "$hidden" -gt 0 ] && extra=" ($hidden set(s) you chose to keep aren't shown.)"
+    extra="$extra$blockednote"
     msg "Duplicate files" "No duplicates found" "No two files over $(dup_min_label) have the same content in Desktop, Documents, Downloads, Movies, Music or Pictures (all subfolders included). Smaller files, and files in other folders, aren't checked.$extra" "Done" >/dev/null
     return 0
   fi
   local sel
-  sel=$(check "Duplicate files" "$ng set(s) of files with exactly the same content, each copy shown under its folder. Nothing is ticked. Tick the copies to move to the Trash, or tick “Keep all” for copies you made on purpose. At least one copy of every file is always kept. Copies made with Finder's Duplicate may share disk space, so the space freed can be less than shown." "Move to Trash" "Back" true "$lines")
+  sel=$(check "Duplicate files" "$ng set(s) of files with exactly the same content, each copy shown under its folder. Nothing is ticked. Tick the copies to move to the Trash, or tick “Keep all” for copies you made on purpose. At least one copy of every file is always kept. Copies made with Finder's Duplicate may share disk space, so the space freed can be less than shown.${blocked:+ Not checked, because macOS did not allow access: $blocked.}" "Move to Trash" "Back" true "$lines")
   { [ "$sel" = "CANCEL" ] || [ -z "$sel" ]; } && return 0
 
   local rec="$SUPPORT/trash_record" moved=0 total=0 keptsets=0 allticked=0 changed=0 keeper ticked

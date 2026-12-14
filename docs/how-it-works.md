@@ -36,7 +36,7 @@ A lock folder (`~/Library/Application Support/MacTidy/running.lock`) stops two c
 The goal was real checkboxes (AppleScript's `choose from list` can't multi-select without Shift-clicking), windows that behave like a normal app's, and nothing to compile.
 
 ### The window app
-- On first run, `build_ui_app` concatenates `ui.js` and `server.js`, compiles them with `osacompile -l JavaScript -s` into `~/Library/Application Support/MacTidy/UI/MacTidyUI.app`, renames it "Mac Tidy" (bundle ID `local.mactidy.ui`), removes `NSRequiresAquaSystemAppearance` so it follows dark mode, and ad-hoc signs it.
+- On first run, `build_ui_app` concatenates `ui.js` and `server.js`, compiles them with `osacompile -l JavaScript -s` into `~/Library/Application Support/MacTidy/WindowApp/MacTidyUI.app`, renames it "Mac Tidy" (bundle ID `local.mactidy.ui`), removes `NSRequiresAquaSystemAppearance` so it follows dark mode, and ad-hoc signs it.
 - It is rebuilt only when the checksum of `ui.js`/`server.js` changes.
 - It is the process that shows **Mac Tidy** in the menu bar and the Dock, and that ⌘Q quits.
 
