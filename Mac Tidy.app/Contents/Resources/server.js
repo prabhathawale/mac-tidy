@@ -1,7 +1,9 @@
 
 // ---- Mac Tidy window app ------------------------------------------------------------
 // Appended to ui.js and compiled on the user's Mac with:
-//   osacompile -l JavaScript -s -o MacTidyUI.app ui.js+server.js
+//   osacompile -l JavaScript -s -o "Mac Tidy.app" ui.js+server.js
+// It starts the worker (tidy.sh --worker) itself, so macOS asks for and grants
+// folder and app-control access to this app, which can actually hold them.
 // It is a real, stay-open app named "Mac Tidy", so the menu bar shows "Mac Tidy",
 // the Dock shows its icon, and Command-Q works. tidy.sh sends it one request at a
 // time through files in ~/Library/Application Support/MacTidy/ui:
@@ -89,16 +91,29 @@ ObjC.registerSubclass({
 
 function run() {
   var app = $.NSApplication.sharedApplication;
-  // Opened on its own (e.g. from Spotlight)? Hand over to the real Mac Tidy and leave.
-  if (!bashAlive()) {
-    var main = (rd(UIDIR + '/main_app') || '/Applications/Mac Tidy.app').trim();
-    runTask('/usr/bin/open', [main]);
-    $.exit(0);
-  }
   SERVER_MODE = true;
+  // Start the Mac Tidy worker (tidy.sh --worker) as this app's own child, so macOS asks
+  // for, and grants, folder and app-control access to "Mac Tidy" (this app).
+  FM.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(UIDIR, true, null, null);
+  var main = (rd(UIDIR + '/main_app') || '/Applications/Mac Tidy.app').trim();
+  var arg = (rd(UIDIR + '/start_arg') || '').trim();
+  var script = main + '/Contents/Resources/tidy.sh';
+  if (!FM.fileExistsAtPath(script)) { $.exit(0); }
+  var me = String($.NSProcessInfo.processInfo.processIdentifier);
+  wr(UIDIR + '/ready', me);
+  var env = $.NSMutableDictionary.dictionaryWithDictionary($.NSProcessInfo.processInfo.environment);
+  env.setObjectForKey('1', 'MACTIDY_WORKER');
+  env.setObjectForKey(me, 'MACTIDY_UI_PID');
+  var t = $.NSTask.alloc.init;
+  t.launchPath = '/bin/bash';
+  t.arguments = arg ? [script, '--worker', arg] : [script, '--worker'];
+  t.environment = env;
+  t.standardOutput = $.NSFileHandle.fileHandleWithNullDevice;
+  t.standardError = $.NSFileHandle.fileHandleWithNullDevice;
+  t.launch;
+  wr(UIDIR + '/bash.pid', String(t.processIdentifier));   // the worker rewrites this itself too
   var S = $.MacTidyServer.alloc.init;
   $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(0.15, S, 'poll:', null, true);
-  wr(UIDIR + '/ready', String($.NSProcessInfo.processInfo.processIdentifier));
 }
 
 // The app menu's "Quit Mac Tidy" (Command-Q) and the Dock's Quit land here

@@ -19,8 +19,11 @@
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+# --worker: started by the "Mac Tidy" window app (see hand_off_to_window_app).
+WORKER=0; [ "${1:-}" = "--worker" ] && { WORKER=1; shift; }
 MODE="interactive"; [ "${1:-}" = "--auto" ] && MODE="auto"
 START_TOOL=""; [ "${1:-}" = "--clean" ] && START_TOOL="clean"
+START_ARG="${1:-}"
 DEMO=0; [ "${1:-}" = "--demo" ] && DEMO=1
 BADGE=""; [ "$DEMO" = 1 ] && BADGE="PREVIEW · NOTHING IS DELETED"
 
@@ -74,7 +77,8 @@ UI_SERVER=0; UI_PID=""
 # The window app and its message folder MUST have names that differ in more than letter
 # case: Mac disks ignore case, so "UI" and "ui" were the same folder, and clearing the
 # message folder deleted the freshly built window app (no Dock icon, classic windows).
-UIAPP_DIR="$SUPPORT/WindowApp"; UIAPP="$UIAPP_DIR/MacTidyUI.app"; UIDIR="$SUPPORT/ui"
+UIAPP_DIR="$SUPPORT/WindowApp"; UIAPP="$UIAPP_DIR/Mac Tidy.app"; UIDIR="$SUPPORT/ui"
+UI_BUNDLE_ID="local.mactidy.ui"
 build_ui_app(){
   local stamp="$UIAPP_DIR/built-for" pl want
   want="$(cksum "$SELF_DIR/ui.js" "$SELF_DIR/server.js" 2>/dev/null | awk '{print $1}' | tr '\n' '-')"
@@ -86,35 +90,55 @@ build_ui_app(){
   pl="$UIAPP/Contents/Info.plist"
   plutil -replace CFBundleName -string "Mac Tidy" "$pl" 2>>"$LOG"
   plutil -replace CFBundleDisplayName -string "Mac Tidy" "$pl" 2>>"$LOG"
-  plutil -replace CFBundleIdentifier -string "local.mactidy.ui" "$pl" 2>>"$LOG"
+  plutil -replace CFBundleIdentifier -string "$UI_BUNDLE_ID" "$pl" 2>>"$LOG"
   plutil -remove NSRequiresAquaSystemAppearance "$pl" >/dev/null 2>&1   # never pin the window app to light mode
   cp "$SELF_DIR/AppIcon.icns" "$UIAPP/Contents/Resources/applet.icns" 2>/dev/null
+  # Script apps carry the Script Editor icon in Assets.car (CFBundleIconName), which wins
+  # over applet.icns. Remove it so the Dock shows Mac Tidy's own icon.
+  rm -f "$UIAPP/Contents/Resources/Assets.car"
+  plutil -remove CFBundleIconName "$pl" >/dev/null 2>&1
+  plutil -replace CFBundleIconFile -string "applet" "$pl" 2>>"$LOG"
   codesign --force --deep -s - "$UIAPP" >>"$LOG" 2>&1     # re-seal after the edits
   printf '%s' "$want" > "$stamp"
   log "Built the Mac Tidy window app"
 }
-# Start the "Mac Tidy" window app (Dock icon, menu bar name, Command-Q). A freshly built
-# app can take a while to open the first time while macOS checks it, so wait up to 30 s,
-# and if it still hasn't started, rebuild it once and try again before falling back.
-start_ui_server(){
-  local attempt i
-  for attempt in 1 2; do
-    if [ "$attempt" = 2 ]; then rm -f "$UIAPP_DIR/built-for"; log "Window app: rebuilding and trying once more"; fi
-    build_ui_app || { log "Window app build failed (attempt $attempt)"; continue; }
-    rm -rf "$UIDIR"; mkdir -p "$UIDIR" || return 1
-    echo $$ > "$UIDIR/bash.pid"; echo "$APP_BUNDLE" > "$UIDIR/main_app"
-    open -n "$UIAPP" >>"$LOG" 2>&1 || { log "Window app: open failed (attempt $attempt)"; continue; }
-    for i in $(seq 1 300); do [ -s "$UIDIR/ready" ] && break; sleep 0.1; done
-    if [ -s "$UIDIR/ready" ]; then
-      UI_PID=$(cat "$UIDIR/ready"); UI_SERVER=1
-      [ "$attempt" = 2 ] && log "Window app started after a rebuild"
-      return 0
-    fi
-    log "Window app didn't start (attempt $attempt). $(log show --last 1m --style compact --predicate 'process == "applet"' 2>/dev/null | tail -3 | tr '\n' ' ')"
-    pkill -f "MacTidyUI.app/Contents/MacOS/applet" >/dev/null 2>&1
+# How Mac Tidy starts (interactive):
+#  1. The Mac Tidy app you open runs this script (the "launcher"). It builds the window
+#     app if needed and opens it, passing on any start option (--clean, --demo).
+#  2. The window app ("Mac Tidy", a real app) starts this script again with --worker
+#     as its own child. The worker does all the work and shows windows through it.
+#  3. The launcher exits.
+# Why: macOS gives folder and app-control permissions to the app that started a
+# process. A plain script app can't receive them (macOS silently refused and never
+# asked), but the window app can, so macOS now asks "Mac Tidy would like to access…"
+# and lists Mac Tidy in Privacy & Security › Files & Folders.
+# If the window app can't start, the launcher carries on itself with classic windows.
+HANDOFF="$SUPPORT/handoff"
+hand_off_to_window_app(){
+  local i r
+  build_ui_app || { log "Window app build failed; using classic windows"; return 1; }
+  rm -rf "$UIDIR"; mkdir -p "$UIDIR" || return 1
+  rm -f "$HANDOFF"
+  echo "$APP_BUNDLE" > "$UIDIR/main_app"
+  printf '%s' "${START_ARG:-}" > "$UIDIR/start_arg"
+  open -n "$UIAPP" >>"$LOG" 2>&1 || { log "Window app: open failed"; return 1; }
+  # A freshly built app can take a while the first time while macOS checks it.
+  for i in $(seq 1 300); do
+    r=$(cat "$HANDOFF" 2>/dev/null)
+    case "$r" in ok|busy) log "Handed over to the window app ($r)"; return 0 ;; esac
+    sleep 0.1
   done
-  log "Using classic windows (they still show a Mac Tidy icon in the Dock)"
+  log "Window app didn't start the worker. $(log show --last 1m --style compact --predicate 'process == "applet"' 2>/dev/null | tail -3 | tr '\n' ' ')"
+  pkill -f "WindowApp/Mac Tidy.app/Contents/MacOS/applet" >/dev/null 2>&1
   return 1
+}
+# In the worker: talk to the window app that started us.
+start_ui_server(){
+  [ "$WORKER" = 1 ] || return 1                       # launcher fallback: classic windows
+  UI_PID="${MACTIDY_UI_PID:-}"
+  [ -n "$UI_PID" ] && kill -0 "$UI_PID" 2>/dev/null || return 1
+  echo $$ > "$UIDIR/bash.pid"
+  UI_SERVER=1
 }
 stop_ui_server(){
   [ "$UI_SERVER" = 1 ] || return 0
@@ -212,7 +236,7 @@ on_force_quit(){
   [ -n "$PROG_PID" ] && kill "$PROG_PID" 2>/dev/null
   if [ -f "$SESSION_FLAG" ]; then
     for s in SystemPolicyDownloadsFolder SystemPolicyDesktopFolder SystemPolicyDocumentsFolder AppleEvents; do
-      tccutil reset "$s" "$BUNDLE_ID" >/dev/null 2>&1
+      tccutil reset "$s" "$UI_BUNDLE_ID" >/dev/null 2>&1; tccutil reset "$s" "$BUNDLE_ID" >/dev/null 2>&1
     done
     rm -f "$SESSION_FLAG"
     notify "Mac Tidy quit. The folder and app access it used were removed."
@@ -1281,7 +1305,12 @@ SESSION_FLAG="$SUPPORT/session_used_access"
 BUNDLE_ID="local.mactidy"
 mark_access(){ touch "$SESSION_FLAG"; }
 # Reset one permission for Mac Tidy; prints ok|fail
-reset_perm(){ if tccutil reset "$1" "$BUNDLE_ID" >/dev/null 2>&1; then echo ok; else echo fail; fi; }
+reset_perm(){   # the window app now holds the permissions; older versions used the main app's ID
+  local a b
+  tccutil reset "$1" "$UI_BUNDLE_ID" >/dev/null 2>&1; a=$?
+  tccutil reset "$1" "$BUNDLE_ID" >/dev/null 2>&1; b=$?
+  if [ $a -eq 0 ] || [ $b -eq 0 ]; then echo ok; else echo fail; fi
+}
 end_session(){
   [ -f "$SESSION_FLAG" ] || has_fda || return 0
   local folders apps body fdaline r tick='✓' warn='⚠︎'
@@ -1459,12 +1488,18 @@ home_menu(){
 }
 
 run_interactive(){
+  if [ "$WORKER" != 1 ]; then
+    hand_off_to_window_app && exit 0                    # the window app runs the worker
+    log "Using classic windows (they still show a Mac Tidy icon in the Dock)"
+  fi
   trap on_force_quit TERM
   if ! take_lock; then
+    [ "$WORKER" = 1 ] && echo busy > "$HANDOFF"
     osascript -e 'display alert "Mac Tidy is already running" message "Finish or quit the other Mac Tidy window first (a weekly clean may be running in the background)."' >/dev/null 2>&1
     exit 0
   fi
   start_ui_server
+  [ "$WORKER" = 1 ] && echo ok > "$HANDOFF"
   START_FREE=$(free_kb)
   start_manifest
   if [ -f "$MB_PLIST" ] && ! grep -q SuccessfulExit "$MB_PLIST" 2>/dev/null; then monitor_on; log "Menu bar monitor refreshed to the lighter version"; fi

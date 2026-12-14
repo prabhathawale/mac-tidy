@@ -31,6 +31,13 @@ A lock folder (`~/Library/Application Support/MacTidy/running.lock`) stops two c
 
 ---
 
+## Who runs what (and why)
+
+1. The Mac Tidy you open runs `tidy.sh` as a **launcher**. It builds the window app if needed (`WindowApp/Mac Tidy.app`), opens it, passes on any start option (`--clean`, `--demo`), waits for a `handoff` file and exits.
+2. The window app starts `tidy.sh --worker` as its own child process (`server.js` `run()`). The worker does all the work and shows its windows through the window app.
+
+This matters for privacy permissions. macOS gives folder access (Desktop, Documents, Downloads) and app control to the app that started a process. A bundle whose executable is a shell script can't receive them: macOS refused silently, never prompted, and never listed it in Files & Folders. The compiled window app can, so macOS asks for "Mac Tidy" and lists it there. Privacy mode resets both bundle IDs (`local.mactidy.ui` and the older `local.mactidy`). If the window app can't start, the launcher carries on itself with classic windows.
+
 ## Windows
 
 The goal was real checkboxes (AppleScript's `choose from list` can't multi-select without Shift-clicking), windows that behave like a normal app's, and nothing to compile.
