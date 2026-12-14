@@ -94,7 +94,7 @@ function run() {
   SERVER_MODE = true;
   // Start the Mac Tidy worker (tidy.sh --worker) as this app's own child, so macOS asks
   // for, and grants, folder and app-control access to "Mac Tidy" (this app).
-  FM.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(UIDIR, true, null, null);
+  FM.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(UIDIR, true, $.NSDictionary.dictionary, null);   // null here becomes NSNull and crashes
   var main = (rd(UIDIR + '/main_app') || '/Applications/Mac Tidy.app').trim();
   var arg = (rd(UIDIR + '/start_arg') || '').trim();
   var script = main + '/Contents/Resources/tidy.sh';

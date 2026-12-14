@@ -128,7 +128,7 @@ hand_off_to_window_app(){
     case "$r" in ok|busy) log "Handed over to the window app ($r)"; return 0 ;; esac
     sleep 0.1
   done
-  log "Window app didn't start the worker. $(log show --last 1m --style compact --predicate 'process == "applet"' 2>/dev/null | tail -3 | tr '\n' ' ')"
+  log "Window app didn't start the worker. $(/usr/bin/log show --last 1m --style compact --predicate 'process == "applet"' 2>/dev/null | tail -3 | tr '\n' ' ')"
   pkill -f "WindowApp/Mac Tidy.app/Contents/MacOS/applet" >/dev/null 2>&1
   return 1
 }
