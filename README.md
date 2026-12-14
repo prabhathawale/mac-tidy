@@ -46,7 +46,8 @@ The home screen lists every tool. Click a row to open it.
 ### Duplicate Files
 - Finds files over **100 KB** with exactly the same content (same size, then same checksum) in Desktop, Documents, Downloads, Movies, Music and Pictures, including every subfolder at any depth. Names don't matter: `report.pdf` and `report copy.pdf` match if their contents are identical.
 - Before scanning, it explains which folders it reads and lets macOS ask for each one. Any folder that stays blocked is named, with a button to the right Settings page.
-- **Every copy is listed under the folder it's in**, with when it last changed, so you can see which copy is which. Nothing is ticked.
+- Each file is a group: a bold title (name, number of copies, space wasted), then **one row per copy named by its folder**, like "Documents › GC & VISA › Anshika". Nothing is ticked.
+- **Select Extra Copies** ticks every copy except one of each in one click (it keeps the copy with the original name, or else the oldest). Then click Move to Trash.
 - **"Keep all"** on a set means you keep those copies on purpose (one in Taxes, one in Shared, say). That set is never listed again, unless a new copy turns up somewhere else.
 - **At least one copy is always kept.** If every copy in a set is ticked, that set is left alone. Each copy is compared byte for byte with the one being kept just before it moves to the Trash.
 - Left out: files only in iCloud (they'd have to be downloaded), hard links (one file with two names), app bundles, Photos/Music/iMovie libraries, Xcode projects, `node_modules` and hidden folders.

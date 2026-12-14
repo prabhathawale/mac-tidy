@@ -3,7 +3,8 @@
 ## 1.3 — December 2026
 
 - **New: Duplicate Files.** Finds files over 100 KB with exactly the same content in Desktop, Documents, Downloads, Movies, Music and Pictures, even if they have different names.
-  - Each copy is listed under the folder it's in, so you choose which copy goes. Nothing is ticked.
+  - Easy-to-read groups: each file gets a bold title with its number of copies and the space they waste, then one row per copy, named by its folder ("Documents › GC & VISA › Anshika").
+  - **Select Extra Copies:** one click ticks every copy except one of each (the one with the original name, or else the oldest). Then click Move to Trash. Nothing is ticked until you choose.
   - **Keep all:** mark copies you keep on purpose and they won't be listed again, unless a new copy appears.
   - At least one copy of every file is always kept, and each copy is checked byte for byte just before it moves to the Trash.
   - Files only in iCloud are never downloaded to check them.
@@ -11,7 +12,7 @@
 - **Windows fit your screen and can be resized:** the home screen and lists are never taller than the space between the menu bar and the Dock. Drag the bottom edge to show more or fewer rows, and the list scrolls if it doesn't fit.
 - **Fixed: macOS never asked for folder access, so Mac Tidy couldn't read Desktop, Documents or Downloads.** A script-based app can't receive macOS privacy permissions, so macOS refused silently, never prompted, and never listed Mac Tidy in Files & Folders. Mac Tidy's own window app (a real app) now starts the cleanup work itself. macOS asks "Mac Tidy would like to access files in your Documents folder", lists Mac Tidy in Privacy & Security, and the access is still removed when you quit.
 - **Fixed: no Dock icon, wrong name and wrong icon.** The window app was deleted every time it was built, because its folder (`UI`) and the message folder (`ui`) were the same folder on a Mac disk. It now has its own folder, is called **Mac Tidy**, and shows Mac Tidy's icon instead of the Script Editor one.
-- **Every tool asks for its permissions when you open it.** Large & Old Files, Duplicate Files, Scan & Clean and Uninstall Apps each say what macOS may ask for and why, then let macOS ask for each folder right away instead of partway through. If a folder stays off (say, Don't Allow was clicked before), Mac Tidy names it and offers **Open Settings** or **Continue Without Them**, instead of quietly skipping it. Each folder is asked once per session, and the access is removed again when you quit.
+- **Choose what each tool may use, in one window.** When you open Large & Old Files, Duplicate Files, Scan & Clean or Uninstall Apps, a checkbox window lists the folders it reads and the other permissions it may need (like quitting apps). Untick anything you don't want to allow; macOS then asks only for what's ticked. Unticked folders are left out of the results. If you don't allow quitting, busy apps are only listed, and Uninstall Apps asks you to quit the app yourself. If a folder stays off, Mac Tidy offers **Open Settings** or **Continue Without Them**. Everything is removed again when you quit.
 
 ## 1.2 — 2 December 2026
 

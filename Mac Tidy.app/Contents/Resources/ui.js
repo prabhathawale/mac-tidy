@@ -41,6 +41,10 @@ ObjC.registerSubclass({
       if (MODAL) $.NSApplication.sharedApplication.stopModal; } },
     'selectAll:': { types: ['void', ['id']], implementation: function (s) {
       BOXES.forEach(function (b) { if (b.enabled) b.state = 1; }); refresh(); } },
+    'quickSelect:': { types: ['void', ['id']], implementation: function (s) {
+      var want = {}; (CFG.quick.keys || []).forEach(function (k) { want[k] = true; });
+      BOXES.forEach(function (b, j) { if (b.enabled && !ITEMS[j].disabled) b.state = want[ITEMS[j].key] ? 1 : 0; });
+      refresh(); } },
     'selectNone:': { types: ['void', ['id']], implementation: function (s) {
       BOXES.forEach(function (b) { if (b.enabled) b.state = 0; }); refresh(); } }
   }
@@ -257,10 +261,15 @@ function checklist(app) {
   IS_LIST = true;
   ITEMS = CFG.items || [];
   var W = 580, pad = 24, top = 52, rowH = 56;
-  var n = ITEMS.length, vis = Math.min(Math.max(n, 1), 7), listH = vis * rowH + 2;
+  // Row styles: normal (56), "header" (a bold label for a group, no checkbox, 40) and
+  // "small" (a compact checkbox, 34). Heights add up, so groups read as blocks.
+  var n = ITEMS.length, H_OF = { header: 40, small: 34 };
+  var heights = ITEMS.map(function (it) { return H_OF[it.style] || rowH; });
+  var fullRows = heights.reduce(function (a, b) { return a + b; }, 0);
+  var listH = Math.min(Math.max(fullRows, rowH), 7 * rowH) + 2, vis = 7;
   var headH = headerHeight(W);
   var fixedH = top + headH + 20 + 12 + 24 + 22 + 34 + 22;    // everything except the list
-  var maxH = maxWindowH(), fullListH = Math.max(n, 1) * rowH + 2;
+  var maxH = maxWindowH(), fullListH = Math.max(fullRows, rowH) + 2;
   if (fixedH + listH > maxH) listH = Math.max(2 * rowH + 2, maxH - fixedH);   // never behind the Dock
   var H = fixedH + listH;
   CLOSE_TAG = 0;                                              // close = Cancel / Back
@@ -274,15 +283,38 @@ function checklist(app) {
   card.fillColor = $.NSColor.controlBackgroundColor.colorWithAlphaComponent(0.6);
   v.addSubview(card);
 
-  var docW = W - 2 * pad - 2, docH = Math.max(n * rowH, listH - 2);
-  vis = Math.floor((listH - 2) / rowH);
+  var docW = W - 2 * pad - 2, docH = Math.max(fullRows, listH - 2);
   var scroll = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(pad + 1, listY + 1, docW, listH - 2));
   scroll.drawsBackground = false;
-  scroll.hasVerticalScroller = n > vis;
+  scroll.hasVerticalScroller = fullRows > listH - 2;
   scroll.autohidesScrollers = true;
   var doc = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, docW, docH));
+  var yTop = docH;
   for (var i = 0; i < n; i++) {
-    var it = ITEMS[i], ry = docH - (i + 1) * rowH, rightW = it.right ? 110 : 0;
+    var it = ITEMS[i], hh = heights[i], ry = yTop - hh, rightW = it.right ? 110 : 0;
+    yTop = ry;
+    if (it.style === 'header') {                 // group title: bold label on a light band
+      var band = $.NSBox.alloc.initWithFrame($.NSMakeRect(0, ry, docW, hh));
+      band.boxType = 4; band.titlePosition = 0; band.borderWidth = 0; band.cornerRadius = 0;
+      band.fillColor = $.NSColor.labelColor.colorWithAlphaComponent(0.06);
+      doc.addSubview(band);
+      var ht = txt(it.title, 13.5, { bold: true });
+      ht.frame = $.NSMakeRect(16, ry + (it.detail ? 19 : 11), docW - 32 - rightW, 18); doc.addSubview(ht);
+      if (it.detail) { var hd = txt(it.detail, 11.5, { secondary: true }); hd.frame = $.NSMakeRect(16, ry + 4, docW - 32 - rightW, 15); doc.addSubview(hd); }
+      if (it.right) { var hr2 = txt(it.right, 12.5, { bold: true, accent: true, align: 1 }); hr2.frame = $.NSMakeRect(docW - 16 - 104, ry + (hh - 17) / 2, 104, 17); doc.addSubview(hr2); }
+      var dummy = $.NSButton.checkboxWithTitleTargetAction('', TARGET, 'toggled:');
+      dummy.enabled = false; dummy.hidden = true; BOXES.push(dummy); it.disabled = true;
+      continue;
+    }
+    if (it.style === 'small') {                  // compact option row, e.g. "Keep all"
+      var sc = $.NSButton.checkboxWithTitleTargetAction(it.title, TARGET, 'toggled:');
+      sc.font = $.NSFont.systemFontOfSize(12);
+      sc.state = it.on && !it.disabled ? 1 : 0;
+      sc.frame = $.NSMakeRect(38, ry + 7, docW - 54, 20);
+      doc.addSubview(sc); BOXES.push(sc);
+      if (i < n - 1) { var sp2 = $.NSBox.alloc.initWithFrame($.NSMakeRect(0, ry, docW, 1)); sp2.boxType = 2; doc.addSubview(sp2); }
+      continue;
+    }
     var cb = $.NSButton.checkboxWithTitleTargetAction(it.title, TARGET, 'toggled:');
     cb.font = $.NSFont.systemFontOfSize(14);
     cb.state = it.on && !it.disabled ? 1 : 0;
@@ -297,8 +329,9 @@ function checklist(app) {
       var r = txt(it.right, 13, { bold: !it.disabled, secondary: !!it.disabled, align: 1 });
       r.frame = $.NSMakeRect(docW - 16 - 104, ry + 19, 104, 18); doc.addSubview(r);
     }
-    if (i < n - 1) {
-      var sep = $.NSBox.alloc.initWithFrame($.NSMakeRect(16, ry, docW - 32, 1));
+    var nextHeader = i < n - 1 && ITEMS[i + 1].style === 'header';
+    if (i < n - 1 && !nextHeader && ITEMS[i + 1].style !== 'small') {
+      var sep = $.NSBox.alloc.initWithFrame($.NSMakeRect(38, ry, docW - 54, 1));
       sep.boxType = 2; doc.addSubview(sep);
     }
   }
@@ -313,7 +346,7 @@ function checklist(app) {
 
   // Footer: Select all / none + live total
   var fy = listY - 12 - 22;
-  if (n > 1) {
+  if (n > 1 && !CFG.noSelectAll) {
     [['Select All', 'selectAll:'], ['Select None', 'selectNone:']].forEach(function (p, j) {
       var b = $.NSButton.buttonWithTitleTargetAction(p[0], TARGET, p[1]);
       b.bordered = false; b.font = $.NSFont.systemFontOfSize(12.5);
@@ -336,6 +369,15 @@ function checklist(app) {
   // Drag the window edge to show more or fewer rows (from 2 rows up to all of them).
   makeFlexible(win, W, H, [card, scroll], listY, listY + listH,
                fixedH + 2 * rowH + 2, Math.min(maxH, fixedH + Math.max(fullListH, listH)));
+  // Optional one-click selection, e.g. "Select Extra Copies" (ticks exactly CFG.quick.keys).
+  if (CFG.quick && CFG.quick.title && n > 1) {
+    var qb = $.NSButton.buttonWithTitleTargetAction(CFG.quick.title, TARGET, 'quickSelect:');
+    qb.bezelStyle = 1; qb.controlSize = 3; qb.sizeToFit;
+    var qw = qb.frame.size.width + 14;
+    qb.frame = $.NSMakeRect(pad, 22, qw, qb.frame.size.height);
+    qb.autoresizingMask = 32;
+    v.addSubview(qb);
+  }
   refresh();
   runModal(app, win);
   if (Number(RESULT) === -99) return 'QUIT';

@@ -210,13 +210,15 @@ msg(){
 # check TITLE SUBTITLE PRIMARY CANCEL SHOWSIZE(true|false) LINES
 #   LINES: key|title|detail|right|kb|on(true|false), one per line
 #   -> prints ticked keys, one per line, or CANCEL
+# Lines: key|title|detail|right|kb|on|disabled[|style]   (style: header or small)
+# CHECK_EXTRA: optional extra JSON members for this one window, e.g. a one-click button.
 check(){
-  local items="" key title detail right kb on dis
-  while IFS='|' read -r key title detail right kb on dis; do
+  local items="" key title detail right kb on dis style
+  while IFS='|' read -r key title detail right kb on dis style; do
     [ -z "$key" ] && continue
-    items="$items${items:+,}{\"key\":$(js "$key"),\"title\":$(js "$title"),\"detail\":$(js "$detail"),\"right\":$(js "$right"),\"kb\":${kb:-0},\"on\":${on:-false},\"disabled\":${dis:-false}}"
+    items="$items${items:+,}{\"key\":$(js "$key"),\"title\":$(js "$title"),\"detail\":$(js "$detail"),\"right\":$(js "$right"),\"kb\":${kb:-0},\"on\":${on:-false},\"disabled\":${dis:-false},\"style\":$(js "$style")}"
   done <<< "$6"
-  ui checklist "{\"icon\":$(js "$ICON"),\"title\":$(js "$1"),\"subtitle\":$(js "$2"),\"primary\":$(js "$3"),\"cancel\":$(js "$4"),\"showSize\":$5,\"badge\":$(js "$BADGE"),\"items\":[$items]}"
+  ui checklist "{\"icon\":$(js "$ICON"),\"title\":$(js "$1"),\"subtitle\":$(js "$2"),\"primary\":$(js "$3"),\"cancel\":$(js "$4"),\"showSize\":$5,\"badge\":$(js "$BADGE")${CHECK_EXTRA:+,$CHECK_EXTRA},\"items\":[$items]}"
 }
 
 PROG_PID=""
@@ -796,6 +798,14 @@ uninstall_flow(){
     esac
   done <<< "$rsel"
   rsel="$targets"
+  if [ "$ALLOW_QUIT" != 1 ]; then
+    local running=""
+    while IFS= read -r bid; do [ -n "$bid" ] && [ "$(app_running "$bid")" = yes ] && running="$running${bid##*.}, "; done <<< "$bids"
+    if [ -n "$running" ]; then
+      msg "Quit the app first" "Still open: ${running%, }" "You chose not to let Mac Tidy quit apps. Quit these yourself (Command-Q in the app), then choose Uninstall Apps again." "OK" >/dev/null
+      return 0
+    fi
+  fi
   while IFS= read -r bid; do [ -n "$bid" ] && quit_bid "$bid"; done <<< "$bids"
   progress_start "Uninstalling…" "Moving the selected apps and their leftovers to the Trash."
   local admin=() n=0 total=0
@@ -847,6 +857,7 @@ large_flow(){
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in *'|'*) continue ;; esac                         # can't list safely
+    access_excluded "$p" && continue                               # a folder you didn't allow
     kb=$(( $(stat -f %b "$p" 2>/dev/null || echo 0) / 2 ))
     [ "$kb" -ge $((OLD_MB*1024)) ] || continue                  # skip cloud-only placeholders
     e=$(last_used_epoch "$p")
@@ -968,40 +979,71 @@ dup_kept(){   # true if every copy in this group was marked "keep all" before
   return 0
 }
 
+# Which copy "Select Extra Copies" keeps: one without a copy marker in its name
+# ("copy", "(1)", " 2"), else the oldest, else the one with the shortest path.
+dup_keeper(){
+  printf '%s\n' "$1" | grep . | while IFS= read -r p; do
+    local b mark=0 e
+    b=$(basename "$p"); b="${b%.*}"
+    case "$b" in *" copy"|*" copy "[0-9]*|*" Copy"|*"("[0-9]")"|*"("[0-9][0-9]")"|*" "[0-9]) mark=1 ;; esac
+    e=$(stat -f %m "$p" 2>/dev/null || echo 0)
+    printf '%s\t%s\t%s\t%s\n' "$mark" "${e:-0}" "${#p}" "$p"
+  done | sort -t$'\t' -k1,1n -k2,2n -k3,3n | head -1 | cut -f4-
+}
+# A folder as "Documents › GC & VISA › Anshika" (easier to read than a path).
+dup_folder(){
+  local f="${1#$HOME/}"
+  [ "$f" = "$1" ] && { pretty "$1"; return; }
+  printf '%s' "$f" | sed 's#/# › #g'
+}
 dup_min_label(){ if [ "$DUP_MIN_KB" -ge 1024 ]; then echo "$((DUP_MIN_KB/1024)) MB"; else echo "$DUP_MIN_KB KB"; fi; }
-
-# Every tool asks for what it needs when you open it, not only Scan & Clean:
-#   ask_access "<tool>" "<folders it reads>" "<other permissions it may need, in words>"
-# It says what will be asked and why, lets macOS show its prompt for each folder right
-# away, and names any folder that stays blocked (with a button to the right Settings
-# page). Each folder is asked once per session, and each tool explains itself once per
-# session. Privacy mode removes the access again when you quit.
 # Sets FOLDERS_READABLE (" Desktop Documents …") and FOLDERS_BLOCKED ("Documents, …").
-ASKED_FOLDERS=" "; EXPLAINED_TOOLS="|"
-CLEAN_ASKS="It also looks for old node_modules folders in your projects. If you choose to quit busy apps at the end, macOS asks to let Mac Tidy control each of those apps."
-UNINSTALL_ASKS="To quit an app before removing it, macOS asks to let Mac Tidy control that app. To find leftovers in other apps' storage, macOS may ask to let Mac Tidy access data from other apps. Your Mac password is asked for only if the app left files in system folders, and only to move them to the Trash."
+ASKED_FOLDERS=" "; EXPLAINED_TOOLS="|"; ALLOW_QUIT=0; ACCESS_SKIP=""
+CLEAN_ASKS="quit|Quit busy apps that I pick at the end|macOS asks you to let Mac Tidy control each app you pick. Untick to only list them."
+UNINSTALL_ASKS="quit|Quit an app before removing it|macOS asks you to let Mac Tidy control that app. Untick to quit apps yourself first."
+UNINSTALL_NOTE="Your Mac password is asked for only if an app left files in system folders, and only to move them to the Trash. macOS may also ask to let Mac Tidy read other apps' data, to find leftovers."
+# One window with checkboxes: the folders this tool reads, plus any other permission
+# (like quitting apps). Untick what you don't want to allow. Then macOS asks for each
+# ticked folder right away. Shown when a tool is opened for the first time in a session,
+# or when it needs a folder not asked for yet. Privacy mode removes it all when you quit.
+#   ask_access "<tool>" "<folders>" "<option key|title|detail>" "<note>"
+# Sets FOLDERS_READABLE, FOLDERS_BLOCKED, ACCESS_SKIP (unticked folders), ALLOW_QUIT.
 ask_access(){
-  local tool="$1" folders="$2" other="$3" d r pending="" body
+  local tool="$1" folders="$2" opt="$3" note="$4" d r on pending="" lines="" sel okey otitle odetail
   FOLDERS_READABLE=""; FOLDERS_BLOCKED=""
-  [ "$DEMO" = 1 ] && return 0
+  [ "$DEMO" = 1 ] && { ALLOW_QUIT=0; return 0; }
   for d in $folders; do
     [ -d "$HOME/$d" ] || continue
     case "$ASKED_FOLDERS" in *" $d "*) ;; *) pending="$pending $d" ;; esac
   done
-  case "$EXPLAINED_TOOLS" in *"|$tool|"*) [ -z "$pending" ] && other="" ;; esac
-  if [ -n "$pending" ] || [ -n "$other" ]; then
-    body=""
-    [ -n "$pending" ] && body="It reads$(echo "$pending" | sed 's/ /, /g; s/^,//'). macOS asks you once for each protected folder: click Allow for each one you want included. Mac Tidy only reads them; nothing is moved unless you tick it."
-    if [ -n "$other" ]; then [ -n "$body" ] && body="$body"$'\n\n'; body="$body$other"; fi
-    body="$body"$'\n\n'"When you quit, Mac Tidy removes this access again."
-    r=$(msg "$tool needs your permission" "Here's what macOS may ask you" "$body" "Not Now|Continue")
-    [ "$r" = "Continue" ] || return 1
+  case "$EXPLAINED_TOOLS" in *"|$tool|"*) [ -z "$pending" ] && opt="" ;; esac
+  if [ -n "$pending" ] || [ -n "$opt" ]; then
+    for d in $folders; do
+      [ -d "$HOME/$d" ] || continue
+      case "$ACCESS_SKIP" in *" $d "*) on=false ;; *) on=true ;; esac
+      lines="${lines}folder:$d|Your $d folder|$(folder_why "$tool" "$d")||0|$on|false"$'\n'
+    done
+    if [ -n "$opt" ]; then
+      IFS='|' read -r okey otitle odetail <<< "$opt"
+      lines="${lines}opt:$okey|$otitle|$odetail||0|true|false"$'\n'
+    fi
+    CHECK_EXTRA="\"allowEmpty\":true,\"noSelectAll\":true"
+    sel=$(check "Allow access for $tool" "Tick what Mac Tidy may use. macOS then asks you once for each ticked folder: click Allow. Mac Tidy only reads your folders; nothing is moved unless you tick it later. When you quit, all of this access is removed.${note:+ $note}" "Continue" "Not Now" false "$lines")
+    CHECK_EXTRA=""
+    [ "$sel" = "CANCEL" ] && return 1
+    for d in $folders; do
+      [ -d "$HOME/$d" ] || continue
+      if printf '%s\n' "$sel" | grep -Fxq "folder:$d"; then ACCESS_SKIP="${ACCESS_SKIP// $d / }"
+      else case "$ACCESS_SKIP" in *" $d "*) ;; *) ACCESS_SKIP="$ACCESS_SKIP $d " ;; esac; fi
+    done
+    if [ -n "$opt" ]; then printf '%s\n' "$sel" | grep -Fxq "opt:$okey" && ALLOW_QUIT=1 || ALLOW_QUIT=0; fi
   fi
   EXPLAINED_TOOLS="$EXPLAINED_TOOLS$tool|"
   mark_access
   for d in $folders; do
     [ -d "$HOME/$d" ] || continue
-    ASKED_FOLDERS="$ASKED_FOLDERS$d "
+    ASKED_FOLDERS="$ASKED_FOLDERS$d "                            # asked (allowed or unticked)
+    case "$ACCESS_SKIP" in *" $d "*) continue ;; esac            # you unticked it
     # Reading the folder is what makes macOS show its prompt (it waits for your answer).
     if ls "$HOME/$d" >/dev/null 2>&1; then FOLDERS_READABLE="$FOLDERS_READABLE $d"; else FOLDERS_BLOCKED="$FOLDERS_BLOCKED, $d"; fi
   done
@@ -1015,10 +1057,26 @@ ask_access(){
     *) return 1 ;;
   esac
 }
+folder_why(){
+  case "$1:$2" in
+    "Scan & Clean:Downloads") echo "To find old installers (.dmg, .pkg)" ;;
+    "Scan & Clean:"*) echo "To find old node_modules folders in your projects" ;;
+    "Large & Old Files:"*) echo "To list big files and ones you haven't opened in a year" ;;
+    *) echo "To compare files and find exact copies" ;;
+  esac
+}
+# True for a path inside a folder you unticked or macOS blocked.
+access_excluded(){
+  local d
+  for d in $ACCESS_SKIP ${FOLDERS_BLOCKED//,/ }; do
+    case "$1" in "$HOME/$d"/*) return 0 ;; esac
+  done
+  return 1
+}
 
 dup_flow(){
   local groups blocked=""
-  ask_access "Duplicate Files" "$DUP_ROOTS" "" || return 0
+  ask_access "Duplicate Files" "$DUP_ROOTS" "" "" || return 0
   [ -n "$FOLDERS_READABLE" ] || return 0
   blocked="$FOLDERS_BLOCKED"; DUP_READABLE="$FOLDERS_READABLE"
   export DUP_READABLE
@@ -1037,27 +1095,30 @@ dup_flow(){
   done <<< "$groups"
   [ -n "$prev" ] && { G_HASH+=("$prev"); G_PATHS+=("$paths"); G_BYTES+=("$pb"); }
 
-  local i n kb name names folder e
+  local i n kb name folder e keeper extras="" totalx=0
   for i in "${!G_HASH[@]}"; do
     h="${G_HASH[$i]}"; paths="${G_PATHS[$i]}"
     if dup_kept "$h" "$paths"; then hidden=$((hidden+1)); continue; fi
     n=$(printf '%s' "$paths" | grep -c .)
-    { [ "$ng" -ge 60 ] || [ $((rows + n + 1)) -gt 160 ]; } && break   # keep the window manageable
-    rows=$((rows + n + 1))
+    { [ "$ng" -ge 60 ] || [ $((rows + n + 2)) -gt 200 ]; } && break   # keep the window manageable
+    rows=$((rows + n + 2))
     kb=$(( (G_BYTES[$i] + 1023) / 1024 ))
-    name=$(basename "$(printf '%s' "$paths" | head -1)" | tr '|' ' ')
-    names=$(printf '%s' "$paths" | while IFS= read -r p; do basename "$p"; done | sort -u | grep -c .)
-    lines="${lines}keep:$h|Keep all $n copies of “$name”|Tick if you meant to have these copies. They won't be listed again.|$(hr $(( kb * (n-1) ))) extra|0|false|false"$'\n'
+    keeper=$(dup_keeper "$paths")
+    name=$(basename "$keeper" | tr '|' ' ')
+    # One block per file: a bold title, one row per copy (named by its folder), then "Keep all".
+    lines="${lines}hdr:$h|$name|$n copies · $(hr $kb) each|$(hr $(( kb * (n-1) ))) extra|0|false|true|header"$'\n'
     while IFS= read -r p; do
       [ -n "$p" ] || continue
-      folder=$(pretty "${p%/*}")
+      folder=$(dup_folder "${p%/*}")
       e=$(stat -f %m "$p" 2>/dev/null)
-      if [ "$names" -gt 1 ]; then
-        lines="${lines}$p|    in $folder|Named “$(basename "$p" | tr '|' ' ')” · changed $(month_of "${e:-0}")|$(hr $kb)|$kb|false|false"$'\n'
+      if [ "$p" = "$keeper" ]; then
+        lines="${lines}$p|$folder|“$(basename "$p" | tr '|' ' ')” · changed $(month_of "${e:-0}") · the one kept by Select Extra Copies|$(hr $kb)|$kb|false|false"$'\n'
       else
-        lines="${lines}$p|    in $folder|Changed $(month_of "${e:-0}")|$(hr $kb)|$kb|false|false"$'\n'
+        lines="${lines}$p|$folder|“$(basename "$p" | tr '|' ' ')” · changed $(month_of "${e:-0}")|$(hr $kb)|$kb|false|false"$'\n'
+        extras="$extras${extras:+,}$(js "$p")"; totalx=$((totalx + kb))
       fi
     done <<< "$paths"
+    lines="${lines}keep:$h|Keep all copies of this file: I meant to have them (won't be listed again)||||false|false|small"$'\n'
     ng=$((ng+1))
   done
   progress_stop
@@ -1071,7 +1132,9 @@ dup_flow(){
     return 0
   fi
   local sel
-  sel=$(check "Duplicate files" "$ng set(s) of files with exactly the same content, each copy shown under its folder. Nothing is ticked. Tick the copies to move to the Trash, or tick “Keep all” for copies you made on purpose. At least one copy of every file is always kept. Copies made with Finder's Duplicate may share disk space, so the space freed can be less than shown.${blocked:+ Not checked, because macOS did not allow access: $blocked.}" "Move to Trash" "Back" true "$lines")
+  CHECK_EXTRA="\"noSelectAll\":true,\"quick\":{\"title\":$(js "Select Extra Copies ($(hr $totalx))"),\"keys\":[$extras]}"
+  sel=$(check "Duplicate files" "$ng file(s) with more than one copy. Each copy is listed by the folder it's in. Click Select Extra Copies to tick every copy except one of each (the original name, or else the oldest), then Move to Trash. Or tick copies yourself, or tick “Keep all” for copies you meant to have. At least one copy of every file is always kept.${blocked:+ Not checked, because macOS did not allow access: $blocked.}" "Move to Trash" "Back" true "$lines")
+  CHECK_EXTRA=""
   { [ "$sel" = "CANCEL" ] || [ -z "$sel" ]; } && return 0
 
   local rec="$SUPPORT/trash_record" moved=0 total=0 keptsets=0 allticked=0 changed=0 keeper ticked
@@ -1432,8 +1495,11 @@ clean_flow(){
   fi
 
   # Apps open too long, or heavy on CPU/memory
-  local quitlist=""
-  if [ -n "$apps" ]; then
+  local quitlist="" body_busy=""
+  if [ -n "$apps" ] && [ "$ALLOW_QUIT" != 1 ] && [ "$DEMO" != 1 ]; then
+    log "Busy apps listed only (quitting not allowed): $(printf '%s\n' "$apps" | cut -f1 | paste -sd, -)"
+    body_busy="Busy apps right now: $(printf '%s\n' "$apps" | cut -f1 | paste -sd, - | sed 's/,/, /g'). You chose not to let Mac Tidy quit apps, so they were only listed."
+  elif [ -n "$apps" ]; then
     local alines asel
     alines=$(printf '%s\n' "$apps" | awk -F'\t' '{gsub(/\|/," ",$1); printf "%s|%s|%s||0|false\n", $1, $1, $3}')
     asel=$(check "Apps using a lot of memory or CPU" "macOS manages memory well by itself, so quitting only helps if one of these is misbehaving (for example a browser that keeps growing). Nothing is ticked; apps still ask to save open work." "Quit Selected" "Keep All" false "$alines")
@@ -1446,6 +1512,7 @@ clean_flow(){
   fi
 
   local body="" extra
+  [ -n "$body_busy" ] && body="$body$body_busy"$'\n'
   [ "$trashed" -gt 0 ] && body="${body}Moved $trashed old installer(s) to the Trash. Empty the Trash to free that space too."$'\n'
   [ "${NODE_TRASHED:-0}" -gt 0 ] && body="${body}Moved $NODE_TRASHED old node_modules folder(s) to the Trash. Empty the Trash to free that space too."$'\n'
   [ -n "$quitlist" ] && body="${body}Quit: ${quitlist%, }."$'\n'
@@ -1506,13 +1573,13 @@ run_interactive(){
   if [ -f "$AN_PLIST" ] && grep -q MACTIDY_VERSION "$AN_PLIST" 2>/dev/null; then announce_on; log "Status for iPhone: launch agent no longer pins the version"; fi
   maybe_update
   if [ "$DEMO" = 1 ]; then clean_flow; DEMO=0; BADGE=""; fi
-  if [ "$START_TOOL" = "clean" ]; then ask_access "Scan & Clean" "Downloads Desktop Documents" "$CLEAN_ASKS" && clean_flow; fi
+  if [ "$START_TOOL" = "clean" ]; then ask_access "Scan & Clean" "Downloads Desktop Documents" "$CLEAN_ASKS" "" && clean_flow; fi
   local k r
   while :; do
     k=$(home_menu)
     case "$k" in
-      clean) ask_access "Scan & Clean" "Downloads Desktop Documents" "$CLEAN_ASKS" && clean_flow ;;
-      uninstall) ask_access "Uninstall Apps" "" "$UNINSTALL_ASKS" && uninstall_flow ;;
+      clean) ask_access "Scan & Clean" "Downloads Desktop Documents" "$CLEAN_ASKS" "" && clean_flow ;;
+      uninstall) ask_access "Uninstall Apps" "" "$UNINSTALL_ASKS" "$UNINSTALL_NOTE" && uninstall_flow ;;
       large) ask_access "Large & Old Files" "Desktop Documents Downloads Movies Music Pictures" "" && large_flow ;;
       dupes) dup_flow ;;
       monitor) monitor_menu ;;
