@@ -2,7 +2,7 @@
 
 ## 1.3 — December 2026
 
-- **New: Duplicate Files.** Finds files over 1 MB with exactly the same content in Desktop, Documents, Downloads, Movies, Music and Pictures, even if they have different names.
+- **New: Duplicate Files.** Finds files over 100 KB with exactly the same content in Desktop, Documents, Downloads, Movies, Music and Pictures, even if they have different names.
   - Each copy is listed under the folder it's in, so you choose which copy goes. Nothing is ticked.
   - **Keep all:** mark copies you keep on purpose and they won't be listed again, unless a new copy appears.
   - At least one copy of every file is always kept, and each copy is checked byte for byte just before it moves to the Trash.

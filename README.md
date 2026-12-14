@@ -44,7 +44,7 @@ The home screen lists every tool. Click a row to open it.
 - Ticked files go to the Trash.
 
 ### Duplicate Files
-- Finds files over **1 MB** with exactly the same content (same size, then same checksum) in Desktop, Documents, Downloads, Movies, Music and Pictures. Names don't matter: `report.pdf` and `report copy.pdf` match if their contents are identical.
+- Finds files over **100 KB** with exactly the same content (same size, then same checksum) in Desktop, Documents, Downloads, Movies, Music and Pictures, including every subfolder at any depth. Names don't matter: `report.pdf` and `report copy.pdf` match if their contents are identical.
 - **Every copy is listed under the folder it's in**, with when it last changed, so you can see which copy is which. Nothing is ticked.
 - **"Keep all"** on a set means you keep those copies on purpose (one in Taxes, one in Shared, say). That set is never listed again, unless a new copy turns up somewhere else.
 - **At least one copy is always kept.** If every copy in a set is ticked, that set is left alone. Each copy is compared byte for byte with the one being kept just before it moves to the Trash.

@@ -45,8 +45,8 @@ APP_CPU=40              # ...or using more CPU % than this
 APP_MEM_MB=1500         # ...or more RAM (MB) than this
 NEVER_QUIT="Finder|Claude|Mac Tidy|System Settings|Activity Monitor"
 LARGE_MB=500            # Large & Old Files: anything this big
-DUP_MIN_KB=1024         # Duplicate Files: ignore files smaller than this (KB)
-DUP_MAX_FILES=4000      # Duplicate Files: stop collecting candidates after this many
+DUP_MIN_KB=100          # Duplicate Files: ignore files smaller than this (KB)
+DUP_MAX_FILES=50000     # Duplicate Files: stop collecting candidates after this many
 OLD_MB=100              # ...or this big and not opened in OLD_DAYS
 OLD_DAYS=365
 # ---------------------------------------------------------------------------
@@ -939,8 +939,10 @@ dup_kept(){   # true if every copy in this group was marked "keep all" before
   return 0
 }
 
+dup_min_label(){ if [ "$DUP_MIN_KB" -ge 1024 ]; then echo "$((DUP_MIN_KB/1024)) MB"; else echo "$DUP_MIN_KB KB"; fi; }
+
 dup_flow(){
-  progress_start "Looking for duplicate files…" "Comparing files over $((DUP_MIN_KB/1024)) MB in Desktop, Documents, Downloads, Movies, Music and Pictures. Files only in iCloud aren't downloaded or checked."
+  progress_start "Looking for duplicate files…" "Comparing files over $(dup_min_label) in Desktop, Documents, Downloads, Movies, Music and Pictures. Files only in iCloud aren't downloaded or checked."
   local groups
   groups=$(dup_groups)
   # Build the list: one header row per group (tick it to keep every copy), then one row per copy.
@@ -982,7 +984,7 @@ dup_flow(){
 
   if [ "$ng" -eq 0 ]; then
     local extra=""; [ "$hidden" -gt 0 ] && extra=" ($hidden set(s) you chose to keep aren't shown.)"
-    msg "Duplicate files" "No duplicates found" "No two files over $((DUP_MIN_KB/1024)) MB have the same content in Desktop, Documents, Downloads, Movies, Music or Pictures.$extra" "Done" >/dev/null
+    msg "Duplicate files" "No duplicates found" "No two files over $(dup_min_label) have the same content in Desktop, Documents, Downloads, Movies, Music or Pictures (all subfolders included). Smaller files, and files in other folders, aren't checked.$extra" "Done" >/dev/null
     return 0
   fi
   local sel

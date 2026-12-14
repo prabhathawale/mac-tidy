@@ -58,7 +58,7 @@ The home screen lists every tool. Click a row to open it.
   from deleted apps", which is a best guess limited to caches and settings.
 - Large & Old Files: lists files over 500 MB, and files over 100 MB you
   haven't opened in a year. Nothing is ticked until you choose.
-- Duplicate Files: finds files over 1 MB with exactly the same content in
+- Duplicate Files: finds files over 100 KB with exactly the same content in
   Desktop, Documents, Downloads, Movies, Music and Pictures. Each copy is
   shown under the folder it's in, so you can see which copy is where.
   Nothing is ticked. Tick the copies to move to the Trash, or tick
